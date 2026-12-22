@@ -93,3 +93,35 @@ def test_compile_skips_without_consent():
     assert lake.face_cls == []
     assert lake.edge_cls == []
     assert lake.link_pred == []
+
+
+def test_compile_handles_rework_actions():
+    layout = _layout(_room("r1", 0, 0, 5, 4))
+    events = [
+        _event(FeedbackAction.ROOM_TO_OBJECT, target_ids=["r1"], sequence=1),
+        _event(FeedbackAction.ROOM_TO_FIXTURE, target_ids=["non_physical"], sequence=2),
+        _event(
+            FeedbackAction.CREATE_ROOM,
+            target_ids=[],
+            payload={"boundary": [{"x": 0, "y": 0}, {"x": 2, "y": 0}, {"x": 2, "y": 2}]},
+            sequence=3,
+        ),
+        _event(FeedbackAction.OBJECT_TO_FIXTURE, target_ids=["obj1"], sequence=4),
+    ]
+    lake = compile_job_artifacts(
+        job_id="job1",
+        building_id="job1",
+        engine_sha="engine",
+        consent_training=True,
+        physical_layout=layout,
+        faces_columns={"face_id": ["r1"], "features": ['{"area": 20.0}']},
+        plan_graph={},
+        document={},
+        events=events,
+    )
+    assert len(lake.face_cls) == 1
+    assert lake.face_cls[0].target_id == "r1"
+    assert lake.face_cls[0].label == "not_indoor"
+    assert lake.edge_cls == []
+    assert lake.link_pred == []
+

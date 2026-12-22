@@ -104,15 +104,25 @@ def prepare_feedback(
         merge_rooms(probe, resolved)
         return PreparedFeedback(action, resolved, payload, actor)
     if action == FeedbackAction.SPLIT:
-        pair = payload_point_pair(payload)
-        if pair is None:
-            raise InvalidTargetError("split requires start and end coordinates")
-        split_map = rooms_split_by_line(layout.rooms, pair[0], pair[1], targets or None)
-        if not split_map:
-            raise InvalidTargetError("divider does not partition a room")
-        payload["start_x"], payload["start_y"] = pair[0]
-        payload["end_x"], payload["end_y"] = pair[1]
-        return PreparedFeedback(action, list(split_map.keys()), payload, actor)
+        raise InvalidFeedbackActionError("split tool is disabled")
+    if action == FeedbackAction.CREATE_ROOM:
+        from shapely.geometry import Polygon
+        from shapely.validation import make_valid
+        from packages.views.create_room import parse_boundary_points
+
+        pts = parse_boundary_points(payload)
+        ring = list(pts)
+        if ring[0] != ring[-1]:
+            ring.append(ring[0])
+        poly = make_valid(Polygon(ring))
+        area = float(poly.area) if not poly.is_empty else 0.0
+        if area <= 1e-6:
+            raise InvalidTargetError("create_room boundary must form a positive-area polygon")
+        payload["boundary"] = [{"x": x, "y": y} for x, y in pts]
+        if "name" in payload and isinstance(payload["name"], str):
+            payload["name"] = payload["name"].strip()
+        payload.setdefault("kind", "indoor")
+        return PreparedFeedback(action, targets, payload, actor)
     if action == FeedbackAction.DRAW_WALL:
         pair = payload_point_pair(payload)
         if pair is None:
@@ -159,10 +169,60 @@ def prepare_feedback(
             raise InvalidTargetError("rename_room requires payload.name")
         payload["name"] = name.strip()
         return PreparedFeedback(action, [index[targets[0]]], payload, actor)
+    if action.value in _conversion_map():
+        return _prepare_conversion(action, targets, payload, actor, layout)
     if action == FeedbackAction.ACCEPT:
         payload["accepted_room_ids"] = [room.id for room in layout.rooms]
         return PreparedFeedback(action, [room.id for room in layout.rooms], payload, actor)
     raise InvalidFeedbackActionError(f"unsupported feedback action: {action}")
+
+
+def _conversion_map() -> dict[str, tuple[str, str]]:
+    from packages.views.convert_entities import CONVERSION_MAP
+
+    return CONVERSION_MAP
+
+
+def _prepare_conversion(
+    action: FeedbackAction,
+    targets: list[str],
+    payload: dict[str, Any],
+    actor: str,
+    layout: LayoutDto,
+) -> PreparedFeedback:
+    from packages.views.models import polygon_from_strokes
+
+    source_kind, target_kind = _conversion_map()[action.value]
+    if not targets:
+        raise InvalidTargetError(f"{action.value} requires target {source_kind} ids")
+    if source_kind == "room":
+        index = _room_index(layout)
+        missing = [tid for tid in targets if tid not in index]
+        if missing:
+            raise InvalidTargetError("unknown room id", {"target_ids": ",".join(missing)})
+        resolved = [index[tid] for tid in targets]
+        return PreparedFeedback(action, resolved, payload, actor)
+    if source_kind == "object":
+        by_id = {o.id: o for o in (*layout.objects, *layout.unassigned_objects)}
+        missing = [tid for tid in targets if tid not in by_id]
+        if missing:
+            raise InvalidTargetError("unknown object id", {"target_ids": ",".join(missing)})
+        if target_kind == "room":
+            for tid in targets:
+                obj = by_id[tid]
+                if polygon_from_strokes(obj.strokes, obj.bbox) is None:
+                    raise InvalidTargetError("object cannot form a room polygon", {"target_ids": tid})
+        return PreparedFeedback(action, targets, payload, actor)
+    by_id_fix = {f.id: f for f in (*layout.fixtures, *layout.unassigned_fixtures)}
+    missing = [tid for tid in targets if tid not in by_id_fix]
+    if missing:
+        raise InvalidTargetError("unknown fixture id", {"target_ids": ",".join(missing)})
+    if target_kind == "room":
+        for tid in targets:
+            fix = by_id_fix[tid]
+            if polygon_from_strokes(fix.strokes, fix.bbox) is None:
+                raise InvalidTargetError("fixture cannot form a room polygon", {"target_ids": tid})
+    return PreparedFeedback(action, targets, payload, actor)
 
 
 def _prepare_undo(

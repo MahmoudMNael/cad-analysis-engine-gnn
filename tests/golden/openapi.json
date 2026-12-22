@@ -30,6 +30,20 @@
         "title": "BBoxDto",
         "type": "object"
       },
+      "Body_convert_dwg_api_v1_convert_dwg_to_dxf_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_convert_dwg_api_v1_convert_dwg_to_dxf_post",
+        "type": "object"
+      },
       "Body_create_job_api_v1_jobs_post": {
         "properties": {
           "consent_training": {
@@ -256,6 +270,62 @@
           "end_y"
         ],
         "title": "DividerRequest",
+        "type": "object"
+      },
+      "DrawingEntityDto": {
+        "additionalProperties": false,
+        "properties": {
+          "block_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Name"
+          },
+          "closed": {
+            "default": false,
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "strokes": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/PointDto"
+              },
+              "type": "array"
+            },
+            "title": "Strokes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "DrawingEntityDto",
         "type": "object"
       },
       "FaceDatasetDto": {
@@ -599,6 +669,13 @@
           "connect_nodes",
           "mark_entity",
           "rename_room",
+          "create_room",
+          "room_to_object",
+          "object_to_room",
+          "object_to_fixture",
+          "fixture_to_object",
+          "room_to_fixture",
+          "fixture_to_room",
           "undo"
         ],
         "title": "FeedbackAction",
@@ -774,6 +851,82 @@
           "data"
         ],
         "title": "FeedbackEventResponse",
+        "type": "object"
+      },
+      "FixtureDto": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBoxDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "block_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Name"
+          },
+          "confidence": {
+            "default": 1.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "midpoint": {
+            "$ref": "#/components/schemas/PointDto"
+          },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          },
+          "strokes": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/PointDto"
+              },
+              "type": "array"
+            },
+            "title": "Strokes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "midpoint"
+        ],
+        "title": "FixtureDto",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1096,6 +1249,20 @@
             "title": "Doors",
             "type": "array"
           },
+          "drawing_entities": {
+            "items": {
+              "$ref": "#/components/schemas/DrawingEntityDto"
+            },
+            "title": "Drawing Entities",
+            "type": "array"
+          },
+          "fixtures": {
+            "items": {
+              "$ref": "#/components/schemas/FixtureDto"
+            },
+            "title": "Fixtures",
+            "type": "array"
+          },
           "lights": {
             "items": {
               "$ref": "#/components/schemas/LightDto"
@@ -1132,6 +1299,13 @@
               "$ref": "#/components/schemas/TextDto"
             },
             "title": "Texts",
+            "type": "array"
+          },
+          "unassigned_fixtures": {
+            "items": {
+              "$ref": "#/components/schemas/FixtureDto"
+            },
+            "title": "Unassigned Fixtures",
             "type": "array"
           },
           "unassigned_objects": {
@@ -1516,6 +1690,16 @@
               }
             ],
             "title": "Room Id"
+          },
+          "strokes": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/PointDto"
+              },
+              "type": "array"
+            },
+            "title": "Strokes",
+            "type": "array"
           }
         },
         "required": [
@@ -1640,6 +1824,13 @@
               "type": "string"
             },
             "title": "Door Ids",
+            "type": "array"
+          },
+          "fixture_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fixture Ids",
             "type": "array"
           },
           "id": {
@@ -2095,6 +2286,46 @@
         "summary": "Train",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/convert/dwg-to-dxf": {
+      "post": {
+        "description": "Convert an uploaded DWG file to DXF via ODA without persisting files.",
+        "operationId": "convert_dwg_api_v1_convert_dwg_to_dxf_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_convert_dwg_api_v1_convert_dwg_to_dxf_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Convert Dwg",
+        "tags": [
+          "convert"
         ]
       }
     },

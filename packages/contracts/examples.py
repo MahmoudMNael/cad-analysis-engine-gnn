@@ -45,9 +45,12 @@ LAYOUT_EXAMPLE = {
     "windows": [],
     "objects": [],
     "unassigned_objects": [],
+    "fixtures": [],
+    "unassigned_fixtures": [],
     "texts": [],
     "lights": [],
     "virtual_dividers": [],
+    "drawing_entities": [],
     "warnings": [
         {
             "code": WarningCode.NO_ROOMS_FOUND,

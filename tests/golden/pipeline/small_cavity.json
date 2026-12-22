@@ -20,6 +20,69 @@
   },
   "layout": {
     "doors": [],
+    "drawing_entities": [
+      {
+        "block_name": null,
+        "closed": true,
+        "kind": "lwpolyline",
+        "layer": "WALL",
+        "strokes": [
+          [
+            {
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "x": 8.0,
+              "y": 0.0
+            },
+            {
+              "x": 8.0,
+              "y": 8.0
+            },
+            {
+              "x": 0.0,
+              "y": 8.0
+            },
+            {
+              "x": 0.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      },
+      {
+        "block_name": null,
+        "closed": true,
+        "kind": "lwpolyline",
+        "layer": "WALL",
+        "strokes": [
+          [
+            {
+              "x": 1.0,
+              "y": 1.0
+            },
+            {
+              "x": 1.4,
+              "y": 1.0
+            },
+            {
+              "x": 1.4,
+              "y": 1.4
+            },
+            {
+              "x": 1.0,
+              "y": 1.4
+            },
+            {
+              "x": 1.0,
+              "y": 1.0
+            }
+          ]
+        ]
+      }
+    ],
+    "fixtures": [],
     "lights": [],
     "meta": {
       "configuration_hash": "657b4f3c5e7156fed7c5d0ab191f92dd76275b07c94fd007a58219a827245d2e",
@@ -85,6 +148,7 @@
           "width_m": 8.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "04e839f7c0bcb145dce993929dbc3daaf7ff0160f779cfa9288ae50e427f79ca",
         "kind": "indoor",
         "name": null,
@@ -136,6 +200,7 @@
           "width_m": 8.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "04e839f7c0bcb145dce993929dbc3daaf7ff0160f779cfa9288ae50e427f79ca",
         "kind": "indoor",
         "name": null,
@@ -149,6 +214,7 @@
       }
     ],
     "texts": [],
+    "unassigned_fixtures": [],
     "unassigned_objects": [],
     "unit": "m",
     "virtual_dividers": [],

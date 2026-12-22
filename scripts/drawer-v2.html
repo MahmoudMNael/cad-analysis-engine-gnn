@@ -3,85 +3,97 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>CAD layout viewer v2</title>
+  <title>CAD layout viewer v2 — Studio Pipeline</title>
   <style>
     :root {
       --bg: #0f1419; --panel: #1a222c; --line: #2a3542; --text: #e8eef4; --muted: #8b9aab;
       --accent: #6cb6ff; --warn: #e6c07b; --err: #ff8a8a; --ok: #9ad07a;
+      --obj: #b388ff; --fix: #ffb347; --dxf: #78889b; --div: #c9a227;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
     header {
       display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-      padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+      padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
     }
     header label { color: var(--muted); display: flex; align-items: center; gap: 6px; }
     input[type="text"], input[type="number"], select {
       background: #0f1419; color: var(--text); border: 1px solid var(--line);
-      border-radius: 6px; padding: 6px 8px;
+      border-radius: 6px; padding: 5px 8px;
     }
-    input#job { min-width: 280px; font-family: ui-monospace, monospace; }
-    input#api { min-width: 200px; }
+    input#job { min-width: 260px; font-family: ui-monospace, monospace; }
+    input#api { min-width: 190px; }
     button, .file-btn {
       background: var(--accent); color: #081018; border: 0; border-radius: 6px;
-      padding: 7px 12px; font-weight: 650; cursor: pointer;
+      padding: 6px 10px; font-weight: 650; cursor: pointer; font-size: 12px;
     }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:disabled { opacity: 0.38; cursor: not-allowed; }
     button.secondary, .file-btn { background: #2a3542; color: var(--text); }
     button.danger { background: #8b3a3a; color: #fff; }
+    button.accent-fix { background: var(--fix); color: #1a1204; }
+    button.accent-obj { background: var(--obj); color: #120822; }
     .file-btn { display: inline-block; }
-    #file, #dxf { display: none; }
+    #file, #cad { display: none; }
     .toolbar {
       display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-      padding: 8px 12px; border-bottom: 1px solid var(--line); background: #151c24;
+      padding: 7px 12px; border-bottom: 1px solid var(--line); background: #151c24;
     }
-    .toolbar button.active { outline: 2px solid var(--accent); }
-    main { display: grid; grid-template-columns: 1fr 300px; height: calc(100% - 96px); }
+    .toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
+    .toolbar button.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+    main { display: grid; grid-template-columns: 1fr 310px; height: calc(100% - 92px); }
     canvas { width: 100%; height: 100%; display: block; background: #0b1015; cursor: grab; }
     canvas.dragging { cursor: grabbing; }
     canvas.cross { cursor: crosshair; }
     aside { border-left: 1px solid var(--line); padding: 12px; overflow: auto; background: var(--panel); }
-    aside h2 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    aside h2 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     aside h2:first-child { margin-top: 0; }
-    .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
-    .row { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0; color: var(--muted); }
+    .layers { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; }
+    .layers label { display: flex; align-items: center; gap: 5px; color: var(--text); cursor: pointer; }
+    .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+    .row { display: flex; justify-content: space-between; gap: 8px; margin: 3px 0; color: var(--muted); font-size: 12px; }
     .row b { color: var(--text); font-weight: 600; word-break: break-all; text-align: right; }
-    #status { color: var(--muted); max-width: 36vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #status { color: var(--muted); max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
     #status.err { color: var(--err); }
     #status.ok { color: var(--ok); }
-    #hover, #selected, #lastevent { min-height: 3em; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
-    .warn { color: var(--warn); margin: 6px 0; }
-    .hint { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
-    @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { display: none; } }
+    #hover, #selected, #lastevent { min-height: 2.6em; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 11px; color: var(--text); }
+    .warn { color: var(--warn); margin: 4px 0; font-size: 12px; }
+    .hint { color: var(--muted); font-size: 11px; margin: 0 0 6px; }
+    @media (max-width: 920px) { main { grid-template-columns: 1fr; } aside { display: none; } }
   </style>
 </head>
 <body>
   <header>
     <label>API <input id="api" type="text" value="http://localhost:8000" /></label>
     <label>job <input id="job" type="text" placeholder="job uuid" /></label>
-    <button id="load">Load layout</button>
-    <label class="file-btn">Upload DXF<input id="dxf" type="file" accept=".dxf,application/dxf,image/vnd.dxf" /></label>
-    <label>unit <input id="unit" type="text" placeholder="optional e.g. m" style="min-width:72px" /></label>
-    <label><input id="consent" type="checkbox" checked /> consent_training</label>
+    <button id="load">Load</button>
+    <label class="file-btn">Upload CAD<input id="cad" type="file" accept=".dxf,.dwg,application/dxf,image/vnd.dxf" /></label>
+    <label>unit <input id="unit" type="text" placeholder="auto" style="width:60px" /></label>
+    <label><input id="consent" type="checkbox" checked /> consent</label>
+    <button id="export-studio" class="secondary" disabled>Export Studio JSON</button>
     <button id="health" class="secondary">Health</button>
     <label class="file-btn">Open JSON<input id="file" type="file" accept="application/json,.json" /></label>
-    <span id="status">Idle — upload a DXF or paste a job id</span>
+    <span id="status">Idle — upload a DXF/DWG or paste a job id</span>
   </header>
   <div class="toolbar">
     <button id="tool-pan" class="secondary active" data-tool="pan">Pan</button>
-    <button id="tool-select" class="secondary" data-tool="select">Select rooms</button>
-    <button id="tool-split" class="secondary" data-tool="split">Split (divider)</button>
-    <button id="tool-wall" class="secondary" data-tool="draw_wall">Draw wall</button>
+    <button id="tool-select" class="secondary" data-tool="select">Select</button>
+    <button id="tool-wall" class="secondary" data-tool="draw_wall">Close room (wall)</button>
+    <button id="tool-trace" class="secondary" data-tool="trace_room">Trace room</button>
     <button id="tool-face" class="secondary" data-tool="restore">Restore face</button>
-    <button id="delete" class="danger" disabled>Delete room</button>
-    <button id="merge" class="secondary" disabled>Merge selected</button>
+    <span class="sep"></span>
+    <button id="conv-room" class="secondary" disabled>→ Room</button>
+    <button id="conv-object" class="accent-obj" disabled>→ Object</button>
+    <button id="conv-fixture" class="accent-fix" disabled>→ Fixture</button>
+    <span class="sep"></span>
     <button id="rename" class="secondary" disabled>Rename</button>
+    <button id="merge" class="secondary" disabled>Merge</button>
+    <button id="delete" class="danger" disabled>Delete</button>
+    <span class="sep"></span>
     <button id="undo" class="secondary" disabled>Undo</button>
+    <button id="cleardiv" class="secondary" disabled>Clear walls</button>
+    <button id="reset" class="danger" disabled>Reset</button>
     <button id="accept" class="secondary" disabled>Accept</button>
-    <button id="cleardiv" class="secondary" disabled>Clear dividers</button>
-    <label><input id="physical" type="checkbox" /> physical rooms</label>
-    <label><input id="showfaces" type="checkbox" /> all faces</label>
-    <label>actor
+    <label style="margin-left:auto;color:var(--muted);font-size:12px;">actor
       <select id="actor">
         <option value="user">user</option>
         <option value="expert">expert</option>
@@ -93,20 +105,30 @@
     <aside>
       <h2>Job</h2>
       <div id="jobmeta" class="hint">No job loaded.</div>
+      <h2>Layers</h2>
+      <div class="layers">
+        <label><input id="layer-dxf" type="checkbox" checked />DXF Drawing</label>
+        <label><input id="layer-rooms" type="checkbox" checked />Rooms</label>
+        <label><input id="layer-objects" type="checkbox" checked />Objects</label>
+        <label><input id="layer-fixtures" type="checkbox" checked />Fixtures</label>
+        <label><input id="layer-walls" type="checkbox" />Graph walls</label>
+        <label><input id="layer-openings" type="checkbox" checked />Doors/Win</label>
+        <label><input id="layer-texts" type="checkbox" checked />Texts</label>
+        <label><input id="physical" type="checkbox" />Physical rooms</label>
+        <label><input id="showfaces" type="checkbox" />All faces</label>
+        <label><input id="snap-enabled" type="checkbox" checked />Vertex snap</label>
+      </div>
       <h2>Legend</h2>
-      <div><span class="swatch" style="background:rgba(108,182,255,.3);outline:1px solid #6cb6ff"></span>Derived rooms</div>
-      <div><span class="swatch" style="background:rgba(232,180,80,.25);outline:1px solid #e8b450"></span>Physical rooms</div>
-      <div><span class="swatch" style="background:rgba(255,255,255,.08);outline:1px dashed #8b9aab"></span>Discarded faces</div>
-      <div><span class="swatch" style="background:#d7dee7"></span>Walls</div>
-      <div><span class="swatch" style="background:#ff6b6b"></span>Doors</div>
-      <div><span class="swatch" style="background:#3ecfcf"></span>Windows</div>
-      <div><span class="swatch" style="background:#c9a227"></span>Virtual dividers</div>
-      <div><span class="swatch" style="background:#b388ff"></span>Objects</div>
-      <div><span class="swatch" style="background:#9ad07a"></span>Texts</div>
+      <div class="hint"><span class="swatch" style="background:rgba(108,182,255,.35);outline:1px solid #6cb6ff"></span>Derived rooms</div>
+      <div class="hint"><span class="swatch" style="background:rgba(232,180,80,.28);outline:1px solid #e8b450"></span>Physical rooms</div>
+      <div class="hint"><span class="swatch" style="background:var(--dxf)"></span>Untouched DXF drawing</div>
+      <div class="hint"><span class="swatch" style="background:var(--obj)"></span>Objects (exact vertex strokes)</div>
+      <div class="hint"><span class="swatch" style="background:var(--fix);border-radius:50%"></span>Fixtures (midpoint pin)</div>
+      <div class="hint"><span class="swatch" style="background:var(--div)"></span>Closing walls</div>
       <h2>Counts</h2>
       <div id="counts"></div>
       <h2>Hover</h2>
-      <div id="hover">Wheel zoom, drag pan. Select tool: click rooms (Shift = multi). Split/draw: two clicks.</div>
+      <div id="hover">Wheel zoom, drag pan. Select: click Room, Object, or Fixture (Shift = multi). Trace room: click vertices, Enter/dbl-click/click start to close.</div>
       <h2>Selected</h2>
       <div id="selected">none</div>
       <h2>Last event</h2>
@@ -126,14 +148,24 @@
     const lastEventEl = document.getElementById("lastevent");
     const jobMetaEl = document.getElementById("jobmeta");
 
+    const SNAP_PX = 12;
     let layout = null, faces = [], jobInfo = null;
     let view = { scale: 1, ox: 40, oy: 40 }, drag = null, hoverHit = null;
-    let tool = "pan", selected = [], pendingLine = null, pollTimer = null;
+    let tool = "pan";
+    // Each selection item: { kind: "room" | "object" | "fixture", id: string }
+    let selected = [];
+    let pendingLine = null;
+    let tracePts = [];
+    let cursorWorld = null;
+    let snapPoint = null;
+    let snapVertices = [];
+    let pollTimer = null;
 
     function apiBase() { return document.getElementById("api").value.replace(/\/$/, ""); }
     function jobId() { return document.getElementById("job").value.trim(); }
     function actor() { return document.getElementById("actor").value; }
     function layoutRev() { return layout?.meta?.layout_rev ?? jobInfo?.layout_rev ?? 0; }
+    function checked(id) { return document.getElementById(id).checked; }
     function setStatus(msg, kind) {
       statusEl.textContent = msg;
       statusEl.className = kind === "err" ? "err" : kind === "ok" ? "ok" : "";
@@ -152,46 +184,131 @@
       }
       return body;
     }
+    function roomsOf(data) {
+      if (!data) return [];
+      return checked("physical") ? (data.physical_rooms || []) : (data.rooms || []);
+    }
+    function allObjects(data) {
+      if (!data) return [];
+      return [...(data.objects || []), ...(data.unassigned_objects || [])];
+    }
+    function allFixtures(data) {
+      if (!data) return [];
+      return [...(data.fixtures || []), ...(data.unassigned_fixtures || [])];
+    }
+    function isSelected(kind, id) {
+      return selected.some((s) => s.kind === kind && s.id === id);
+    }
+    function selectedByKind(kind) {
+      return selected.filter((s) => s.kind === kind).map((s) => s.id);
+    }
     function setTool(next) {
       tool = next;
       pendingLine = null;
+      tracePts = [];
+      snapPoint = null;
       document.querySelectorAll(".toolbar [data-tool]").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.tool === next);
       });
       canvas.classList.toggle("cross", next !== "pan");
+      draw();
     }
     function setButtons() {
       const ready = Boolean(layout);
-      document.getElementById("delete").disabled = !ready || selected.length !== 1;
-      document.getElementById("merge").disabled = !ready || selected.length < 2;
-      document.getElementById("rename").disabled = !ready || selected.length !== 1;
+      const rSel = selectedByKind("room");
+      const oSel = selectedByKind("object");
+      const fSel = selectedByKind("fixture");
+      const onlyKind = (rSel.length > 0) + (oSel.length > 0) + (fSel.length > 0) === 1
+        ? (rSel.length ? "room" : oSel.length ? "object" : "fixture")
+        : null;
+      document.getElementById("conv-room").disabled = !ready || (onlyKind !== "object" && onlyKind !== "fixture");
+      document.getElementById("conv-object").disabled = !ready || (onlyKind !== "room" && onlyKind !== "fixture");
+      document.getElementById("conv-fixture").disabled = !ready || (onlyKind !== "room" && onlyKind !== "object");
+      document.getElementById("delete").disabled = !ready || onlyKind !== "room" || rSel.length < 1;
+      document.getElementById("merge").disabled = !ready || onlyKind !== "room" || rSel.length < 2;
+      document.getElementById("rename").disabled = !ready || onlyKind !== "room" || rSel.length !== 1;
       document.getElementById("undo").disabled = !ready;
-      document.getElementById("accept").disabled = !ready;
       document.getElementById("cleardiv").disabled = !ready;
+      document.getElementById("reset").disabled = !ready;
+      document.getElementById("accept").disabled = !ready;
+      document.getElementById("export-studio").disabled = !ready;
     }
-    function roomsOf(data) {
-      if (!data) return [];
-      return document.getElementById("physical").checked ? (data.physical_rooms || []) : (data.rooms || []);
+    function rebuildSnapVertices(data) {
+      const pts = [];
+      const seen = new Set();
+      const add = (x, y) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        const k = `${x.toFixed(4)},${y.toFixed(4)}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        pts.push({ x, y });
+      };
+      for (const ent of data?.drawing_entities || []) {
+        for (const stroke of ent.strokes || []) {
+          if (!stroke.length) continue;
+          add(stroke[0].x, stroke[0].y);
+          add(stroke[stroke.length - 1].x, stroke[stroke.length - 1].y);
+          if (stroke.length <= 16) {
+            for (const p of stroke) add(p.x, p.y);
+          }
+        }
+      }
+      for (const w of data?.walls || []) { add(w.start.x, w.start.y); add(w.end.x, w.end.y); }
+      for (const v of data?.virtual_dividers || []) { add(v.start.x, v.start.y); add(v.end.x, v.end.y); }
+      for (const r of data?.rooms || []) {
+        for (const p of r.boundary || []) add(p.x, p.y);
+      }
+      snapVertices = pts;
     }
-    function applyLayout(next) {
+    function findSnap(worldPt) {
+      if (!checked("snap-enabled") || !snapVertices.length) return null;
+      const maxWorld = SNAP_PX / Math.max(view.scale, 1e-6);
+      const maxD2 = maxWorld * maxWorld;
+      let best = null, bestD2 = maxD2;
+      for (const p of snapVertices) {
+        const dx = p.x - worldPt.x, dy = p.y - worldPt.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) { bestD2 = d2; best = p; }
+      }
+      return best;
+    }
+    function applyLayout(next, keepView = false) {
       layout = next;
-      selected = selected.filter((id) => roomsOf(layout).some((r) => r.id === id));
-      fit(); renderCounts(); renderWarnings(); renderJobMeta(); renderSelected(); draw(); setButtons();
+      rebuildSnapVertices(layout);
+      selected = selected.filter((s) => {
+        if (s.kind === "room") return roomsOf(layout).some((r) => r.id === s.id);
+        if (s.kind === "object") return allObjects(layout).some((o) => o.id === s.id);
+        if (s.kind === "fixture") return allFixtures(layout).some((f) => f.id === s.id);
+        return false;
+      });
+      if (!keepView) fit();
+      renderCounts(); renderWarnings(); renderJobMeta(); renderSelected(); draw(); setButtons();
     }
     function renderJobMeta() {
       if (!layout && !jobInfo) { jobMetaEl.textContent = "No job loaded."; return; }
-      const st = jobInfo?.status || "unknown";
-      const rev = layoutRev();
-      const unit = layout?.unit || jobInfo?.unit || "m";
       jobMetaEl.innerHTML = [
-        `<div class="row">status<b>${st}</b></div>`,
-        `<div class="row">layout_rev<b>${rev}</b></div>`,
-        `<div class="row">unit<b>${unit}</b></div>`,
+        `<div class="row">status<b>${jobInfo?.status || "local"}</b></div>`,
+        `<div class="row">layout_rev<b>${layoutRev()}</b></div>`,
+        `<div class="row">unit<b>${layout?.unit || jobInfo?.unit || "m"}</b></div>`,
         `<div class="row">consent<b>${jobInfo?.consent_training ? "yes" : "no"}</b></div>`,
       ].join("");
     }
     function renderSelected() {
-      selectedEl.textContent = selected.length ? selected.join("\n") : "none";
+      if (!selected.length || !layout) { selectedEl.textContent = "none"; return; }
+      const lines = selected.map((s) => {
+        if (s.kind === "room") {
+          const r = roomsOf(layout).find((x) => x.id === s.id);
+          return r ? `room: ${r.name || r.kind} (${r.area_m2.toFixed(2)} m²)\n  id=${r.id}\n  objs=${(r.object_ids || []).length} fix=${(r.fixture_ids || []).length}` : `room: ${s.id}`;
+        }
+        if (s.kind === "object") {
+          const o = allObjects(layout).find((x) => x.id === s.id);
+          const vCount = (o?.strokes || []).reduce((acc, st) => acc + st.length, 0);
+          return o ? `object: ${o.block_name || o.layer || o.kind}\n  id=${o.id}\n  strokes=${(o.strokes || []).length} verts=${vCount}\n  room=${o.room_id || "unassigned"}` : `object: ${s.id}`;
+        }
+        const f = allFixtures(layout).find((x) => x.id === s.id);
+        return f ? `fixture: ${f.block_name || f.layer || "fixture"}\n  id=${f.id}\n  midpoint=(${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\n  room=${f.room_id || "unassigned"}` : `fixture: ${s.id}`;
+      });
+      selectedEl.textContent = lines.join("\n");
     }
     function renderLastEvent(evt, message) {
       if (!evt) { lastEventEl.textContent = message || "none"; return; }
@@ -210,12 +327,11 @@
           maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
         }
       };
-      for (const r of [...roomsOf(data), ...(document.getElementById("showfaces").checked ? faces : [])]) {
-        for (const p of r.boundary || []) bump(p.x, p.y);
-      }
+      for (const e of data.drawing_entities || []) for (const s of e.strokes || []) for (const p of s) bump(p.x, p.y);
+      for (const r of [...roomsOf(data), ...(checked("showfaces") ? faces : [])]) for (const p of r.boundary || []) bump(p.x, p.y);
       for (const w of data.walls || []) { bump(w.start.x, w.start.y); bump(w.end.x, w.end.y); }
-      for (const d of data.doors || []) { bump(d.start.x, d.start.y); bump(d.end.x, d.end.y); }
-      for (const w of data.windows || []) { bump(w.start.x, w.start.y); bump(w.end.x, w.end.y); }
+      for (const o of allObjects(data)) for (const s of o.strokes || []) for (const p of s) bump(p.x, p.y);
+      for (const f of allFixtures(data)) bump(f.midpoint.x, f.midpoint.y);
       if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
       return { minX, minY, maxX, maxY };
     }
@@ -239,12 +355,25 @@
       if (layout) fit();
       draw();
     }
-    function strokeSeg(a, b, color, width) {
+    function strokeSeg(a, b, color, width, dash) {
       const p = worldToScreen(a.x, a.y), q = worldToScreen(b.x, b.y);
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
-      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
     }
-    function fillPoly(pts, fill, stroke, dash) {
+    function strokePolyline(pts, color, width, dash) {
+      if (!pts || pts.length < 2) return;
+      ctx.beginPath();
+      const first = worldToScreen(pts[0].x, pts[0].y);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const p = worldToScreen(pts[i].x, pts[i].y);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+    }
+    function fillPoly(pts, fill, stroke, width = 1, dash = null) {
       if (!pts || pts.length < 3) return;
       ctx.beginPath();
       const first = worldToScreen(pts[0].x, pts[0].y); ctx.moveTo(first.x, first.y);
@@ -252,9 +381,11 @@
         const p = worldToScreen(pts[i].x, pts[i].y); ctx.lineTo(p.x, p.y);
       }
       ctx.closePath();
-      ctx.fillStyle = fill; ctx.fill();
-      ctx.strokeStyle = stroke; ctx.lineWidth = 1;
-      ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) {
+        ctx.strokeStyle = stroke; ctx.lineWidth = width;
+        ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+      }
     }
     function pointInPoly(x, y, pts) {
       let inside = false;
@@ -264,46 +395,157 @@
       }
       return inside;
     }
+    function distToSegment(px, py, a, b) {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      if (len2 === 0) return Math.hypot(px - a.x, py - a.y);
+      const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2));
+      return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+    }
+    function hitTest(w) {
+      const tolW = 9 / Math.max(view.scale, 1e-6);
+      if (checked("layer-fixtures")) {
+        for (const f of allFixtures(layout)) {
+          if (Math.hypot(w.x - f.midpoint.x, w.y - f.midpoint.y) <= Math.max(tolW, 0.08)) {
+            return { kind: "fixture", id: f.id, item: f };
+          }
+        }
+      }
+      if (checked("layer-objects")) {
+        for (const o of allObjects(layout)) {
+          for (const st of o.strokes || []) {
+            for (let i = 0; i < st.length - 1; i++) {
+              if (distToSegment(w.x, w.y, st[i], st[i + 1]) <= tolW) {
+                return { kind: "object", id: o.id, item: o };
+              }
+            }
+          }
+          if (o.bbox && w.x >= o.bbox.min_x && w.x <= o.bbox.max_x && w.y >= o.bbox.min_y && w.y <= o.bbox.max_y) {
+            return { kind: "object", id: o.id, item: o };
+          }
+        }
+      }
+      if (checked("layer-rooms")) {
+        const room = roomsOf(layout).find((r) => pointInPoly(w.x, w.y, r.boundary || []));
+        if (room) return { kind: "room", id: room.id, item: room };
+      }
+      return null;
+    }
+    function drawFixturePin(f, active) {
+      const p = worldToScreen(f.midpoint.x, f.midpoint.y);
+      if (active && f.strokes?.length) {
+        for (const st of f.strokes) strokePolyline(st, "rgba(255,179,71,0.55)", 1.3, [4, 3]);
+      }
+      const r = active ? 8 : 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = active ? "rgba(255,179,71,0.45)" : "rgba(255,179,71,0.22)";
+      ctx.fill();
+      ctx.strokeStyle = active ? "#fff" : "#ffb347";
+      ctx.lineWidth = active ? 2 : 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(p.x - r - 4, p.y); ctx.lineTo(p.x + r + 4, p.y);
+      ctx.moveTo(p.x, p.y - r - 4); ctx.lineTo(p.x, p.y + r + 4);
+      ctx.strokeStyle = active ? "#ffffff" : "#ffb347";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
     function draw() {
       const rect = canvas.getBoundingClientRect();
       ctx.clearRect(0, 0, rect.width, rect.height);
       if (!layout) return;
       ctx.lineJoin = "round"; ctx.lineCap = "round";
-      if (document.getElementById("showfaces").checked) {
+
+      if (checked("showfaces")) {
         const visible = new Set(roomsOf(layout).map((r) => r.id));
         for (const face of faces) {
           if (visible.has(face.id)) continue;
-          fillPoly(face.boundary, "rgba(255,255,255,0.05)", "#8b9aab", [4, 3]);
+          fillPoly(face.boundary, "rgba(255,255,255,0.04)", "#8b9aab", 1, [4, 3]);
         }
       }
-      const physicalOn = document.getElementById("physical").checked;
-      for (const room of roomsOf(layout)) {
-        const active = selected.includes(room.id) || (hoverHit && hoverHit.id === room.id);
-        const fill = physicalOn
-          ? (active ? "rgba(232,180,80,0.4)" : "rgba(232,180,80,0.18)")
-          : (active ? "rgba(108,182,255,0.4)" : "rgba(108,182,255,0.18)");
-        fillPoly(room.boundary, fill, physicalOn ? "#e8b450" : "#6cb6ff");
-        if (room.center) {
-          const c = worldToScreen(room.center.x, room.center.y);
-          ctx.fillStyle = "#e8eef4"; ctx.font = "12px ui-sans-serif"; ctx.textAlign = "center";
-          ctx.fillText(room.name || room.kind || room.id.slice(0, 8), c.x, c.y);
+      if (checked("layer-rooms")) {
+        const physicalOn = checked("physical");
+        for (const room of roomsOf(layout)) {
+          const active = isSelected("room", room.id) || (hoverHit?.kind === "room" && hoverHit.id === room.id);
+          const fill = physicalOn
+            ? (active ? "rgba(232,180,80,0.36)" : "rgba(232,180,80,0.14)")
+            : (active ? "rgba(108,182,255,0.36)" : "rgba(108,182,255,0.14)");
+          fillPoly(room.boundary, fill, physicalOn ? "#e8b450" : "#6cb6ff", active ? 2 : 1);
+          if (room.center) {
+            const c = worldToScreen(room.center.x, room.center.y);
+            ctx.fillStyle = "#e8eef4"; ctx.font = "12px ui-sans-serif"; ctx.textAlign = "center";
+            ctx.fillText(room.name || room.kind || room.id.slice(0, 8), c.x, c.y);
+          }
         }
       }
-      for (const w of layout.walls || []) strokeSeg(w.start, w.end, "#d7dee7", 1.6);
-      for (const d of layout.doors || []) strokeSeg(d.start, d.end, "#ff6b6b", 3.5);
-      for (const w of layout.windows || []) strokeSeg(w.start, w.end, "#3ecfcf", 2.6);
-      for (const v of layout.virtual_dividers || []) strokeSeg(v.start, v.end, "#c9a227", 1.8);
-      if (pendingLine && pendingLine.hover) {
-        strokeSeg(pendingLine, pendingLine.hover, "#c9a227", 1.4);
+      if (checked("layer-dxf")) {
+        for (const ent of layout.drawing_entities || []) {
+          for (const st of ent.strokes || []) {
+            if (st.length === 1) {
+              const p = worldToScreen(st[0].x, st[0].y);
+              ctx.fillStyle = "#78889b"; ctx.fillRect(p.x - 1, p.y - 1, 2, 2);
+            } else {
+              strokePolyline(st, "rgba(195,210,226,0.45)", 1.0);
+            }
+          }
+        }
       }
-      for (const obj of [...(layout.objects || []), ...(layout.unassigned_objects || [])]) {
-        const p = worldToScreen(obj.center.x, obj.center.y);
-        ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = "#b388ff"; ctx.fill();
+      if (checked("layer-walls")) {
+        for (const w of layout.walls || []) strokeSeg(w.start, w.end, "#d7dee7", 1.5);
       }
-      for (const t of layout.texts || []) {
-        const p = worldToScreen(t.position.x, t.position.y);
-        ctx.fillStyle = "#9ad07a"; ctx.font = "11px ui-sans-serif"; ctx.textAlign = "left";
-        ctx.fillText(t.content || "", p.x, p.y);
+      if (checked("layer-openings")) {
+        for (const d of layout.doors || []) strokeSeg(d.start, d.end, "#ff6b6b", 3.2);
+        for (const w of layout.windows || []) strokeSeg(w.start, w.end, "#3ecfcf", 2.4);
+      }
+      for (const v of layout.virtual_dividers || []) strokeSeg(v.start, v.end, "#c9a227", 2.0);
+      if (checked("layer-objects")) {
+        for (const obj of allObjects(layout)) {
+          const active = isSelected("object", obj.id) || (hoverHit?.kind === "object" && hoverHit.id === obj.id);
+          const color = active ? "#ffffff" : (obj.room_id ? "#b388ff" : "#8d6bbf");
+          const width = active ? 2.6 : 1.7;
+          if (obj.strokes?.length) {
+            for (const st of obj.strokes) strokePolyline(st, color, width);
+          } else if (obj.center) {
+            const p = worldToScreen(obj.center.x, obj.center.y);
+            ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+          }
+        }
+      }
+      if (checked("layer-fixtures")) {
+        for (const f of allFixtures(layout)) {
+          const active = isSelected("fixture", f.id) || (hoverHit?.kind === "fixture" && hoverHit.id === f.id);
+          drawFixturePin(f, active);
+        }
+      }
+      if (checked("layer-texts")) {
+        for (const t of layout.texts || []) {
+          const p = worldToScreen(t.position.x, t.position.y);
+          ctx.fillStyle = "#9ad07a"; ctx.font = "11px ui-sans-serif"; ctx.textAlign = "left";
+          ctx.fillText(t.content || "", p.x, p.y);
+        }
+      }
+      // Pending close-wall preview
+      if (tool === "draw_wall" && pendingLine && cursorWorld) {
+        const target = snapPoint || cursorWorld;
+        strokeSeg(pendingLine, target, "#c9a227", 1.8, [5, 3]);
+      }
+      // Pending trace-room preview
+      if (tool === "trace_room" && tracePts.length) {
+        const target = snapPoint || cursorWorld;
+        const preview = target ? [...tracePts, target] : tracePts;
+        if (preview.length >= 3) fillPoly(preview, "rgba(154,208,122,0.16)", "#9ad07a", 1.6, [5, 3]);
+        else strokePolyline(preview, "#9ad07a", 1.6, [5, 3]);
+        for (const pt of tracePts) {
+          const p = worldToScreen(pt.x, pt.y);
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = "#9ad07a"; ctx.fill();
+        }
+      }
+      // Snap cursor indicator
+      if ((tool === "draw_wall" || tool === "trace_room") && snapPoint) {
+        const p = worldToScreen(snapPoint.x, snapPoint.y);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.strokeStyle = "#9ad07a"; ctx.lineWidth = 1.8; ctx.stroke();
       }
     }
     function renderCounts() {
@@ -311,13 +553,13 @@
       const rows = [
         ["rooms", (layout.rooms || []).length],
         ["physical_rooms", (layout.physical_rooms || []).length],
+        ["drawing_entities", (layout.drawing_entities || []).length],
+        ["objects (in/out)", `${(layout.objects || []).length} / ${(layout.unassigned_objects || []).length}`],
+        ["fixtures (in/out)", `${(layout.fixtures || []).length} / ${(layout.unassigned_fixtures || []).length}`],
         ["faces", faces.length],
-        ["walls", (layout.walls || []).length],
-        ["doors", (layout.doors || []).length],
-        ["windows", (layout.windows || []).length],
-        ["dividers", (layout.virtual_dividers || []).length],
-        ["objects", (layout.objects || []).length],
-        ["unassigned", (layout.unassigned_objects || []).length],
+        ["walls (graph)", (layout.walls || []).length],
+        ["doors / windows", `${(layout.doors || []).length} / ${(layout.windows || []).length}`],
+        ["closing walls", (layout.virtual_dividers || []).length],
         ["texts", (layout.texts || []).length],
       ];
       countsEl.innerHTML = rows.map(([k, v]) => `<div class="row">${k}<b>${v}</b></div>`).join("");
@@ -328,6 +570,50 @@
         ? list.map((w) => `<div class="warn">${w.code}: ${w.message}</div>`).join("")
         : "<div class='row'>none</div>";
     }
+    function exportStudioJson() {
+      if (!layout) return;
+      const objs = allObjects(layout);
+      const fixs = allFixtures(layout);
+      const stripFixture = (f) => ({
+        id: f.id,
+        midpoint: { x: f.midpoint.x, y: f.midpoint.y },
+        room_id: f.room_id ?? null,
+        layer: f.layer ?? null,
+        block_name: f.block_name ?? null,
+      });
+      const payload = {
+        unit: layout.unit,
+        meta: layout.meta,
+        rooms: (layout.rooms || []).map((r) => ({
+          id: r.id,
+          name: r.name,
+          kind: r.kind,
+          area_m2: r.area_m2,
+          perimeter_m: r.perimeter_m,
+          center: r.center,
+          bbox: r.bbox,
+          boundary: r.boundary,
+          dimensions: r.dimensions,
+          door_ids: r.door_ids || [],
+          window_ids: r.window_ids || [],
+          objects: objs.filter((o) => o.room_id === r.id),
+          fixtures: fixs.filter((f) => f.room_id === r.id).map(stripFixture),
+        })),
+        unassigned_objects: layout.unassigned_objects || [],
+        unassigned_fixtures: (layout.unassigned_fixtures || []).map(stripFixture),
+        doors: layout.doors || [],
+        windows: layout.windows || [],
+        texts: layout.texts || [],
+        drawing_entities: layout.drawing_entities || [],
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `studio-layout-${layout.meta?.job_id || "export"}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setStatus("Exported Studio JSON", "ok");
+    }
 
     async function fetchJob() {
       const res = await fetch(`${apiBase()}/api/v1/jobs/${jobId()}`);
@@ -335,10 +621,10 @@
       jobInfo = body.data;
       return jobInfo;
     }
-    async function fetchLayout() {
+    async function fetchLayout(keepView = false) {
       const res = await fetch(`${apiBase()}/api/v1/jobs/${jobId()}/layout`);
       const body = await readBody(res);
-      applyLayout(unwrapLayout(body));
+      applyLayout(unwrapLayout(body), keepView);
     }
     async function fetchFaces() {
       const res = await fetch(`${apiBase()}/api/v1/jobs/${jobId()}/faces`);
@@ -350,7 +636,7 @@
       setStatus("Fetching job…");
       const job = await fetchJob();
       if (job.status !== "succeeded") throw new Error(`job status is ${job.status}${job.error_detail ? ": " + job.error_detail : ""}`);
-      await fetchLayout();
+      await fetchLayout(false);
       try { await fetchFaces(); } catch { faces = []; }
       renderCounts(); draw();
       setStatus(`Loaded ${jobId()} rev ${layoutRev()}`, "ok");
@@ -370,7 +656,7 @@
       const body = await readBody(res);
       renderLastEvent(body.data, body.message);
       await fetchJob();
-      await fetchLayout();
+      await fetchLayout(true);
       setStatus(`${action} → rev ${layoutRev()}`, "ok");
       return body.data;
     }
@@ -396,13 +682,13 @@
       await tick();
       pollTimer = setInterval(tick, 1000);
     }
-    async function uploadDxf(file) {
+    async function uploadCad(file) {
       const form = new FormData();
       form.append("file", file, file.name);
       const unit = document.getElementById("unit").value.trim();
       if (unit) form.append("unit", unit);
-      form.append("consent_training", document.getElementById("consent").checked ? "true" : "false");
-      setStatus("Uploading…");
+      form.append("consent_training", checked("consent") ? "true" : "false");
+      setStatus(`Uploading ${file.name}…`);
       const res = await fetch(`${apiBase()}/api/v1/jobs`, { method: "POST", body: form });
       const body = await readBody(res);
       const id = body.data.job_id;
@@ -410,12 +696,33 @@
       setStatus(`Queued ${id} — waiting for worker`);
       await pollUntilDone(id);
     }
+    function finishTraceRoom() {
+      if (tracePts.length < 3) { tracePts = []; draw(); return; }
+      const boundary = tracePts.map((p) => ({ x: p.x, y: p.y }));
+      tracePts = [];
+      const name = prompt("Room name (optional)");
+      const payload = { boundary };
+      if (name && name.trim()) payload.name = name.trim();
+      postEvent("create_room", [], payload).catch((err) => setStatus(err.message, "err"));
+    }
+    function runConversion(targetKind) {
+      if (!selected.length) return;
+      const sourceKind = selected[0].kind;
+      if (sourceKind === targetKind) return;
+      const action = `${sourceKind}_to_${targetKind}`;
+      const ids = selected.filter((s) => s.kind === sourceKind).map((s) => s.id);
+      postEvent(action, ids, {})
+        .then(() => { selected = []; renderSelected(); setButtons(); draw(); })
+        .catch((err) => setStatus(err.message, "err"));
+    }
 
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);
       const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
-      const w = screenToWorld(sx, sy);
+      const raw = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const snapped = findSnap(raw);
+      const w = (tool === "draw_wall" || tool === "trace_room") && snapped ? snapped : raw;
+
       if (tool === "pan") {
         canvas.classList.add("dragging");
         drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy };
@@ -423,56 +730,52 @@
       }
       if (!layout) return;
       if (tool === "select") {
-        const hit = roomsOf(layout).find((r) => pointInPoly(w.x, w.y, r.boundary || []));
+        const hit = hitTest(raw);
         if (e.shiftKey && hit) {
-          selected = selected.includes(hit.id) ? selected.filter((id) => id !== hit.id) : [...selected, hit.id];
+          const exists = isSelected(hit.kind, hit.id);
+          selected = exists
+            ? selected.filter((s) => !(s.kind === hit.kind && s.id === hit.id))
+            : [...selected, { kind: hit.kind, id: hit.id }];
         } else {
-          selected = hit ? [hit.id] : [];
+          selected = hit ? [{ kind: hit.kind, id: hit.id }] : [];
         }
         renderSelected(); setButtons(); draw();
         return;
       }
       if (tool === "restore") {
-        const hit = faces.find((f) => pointInPoly(w.x, w.y, f.boundary || []));
+        const hit = faces.find((f) => pointInPoly(raw.x, raw.y, f.boundary || []));
         if (!hit) return;
         postEvent("restore_face", [hit.id], {}).catch((err) => setStatus(err.message, "err"));
         return;
       }
-      if (tool === "split" || tool === "draw_wall") {
-        if (!pendingLine) {
-          pendingLine = { x: w.x, y: w.y, hover: w };
-          draw();
-          return;
-        }
+      if (tool === "draw_wall") {
+        if (!pendingLine) { pendingLine = { x: w.x, y: w.y }; draw(); return; }
         const start = pendingLine;
         pendingLine = null;
-        const body = {
+        postEvent("draw_wall", [], {
           start_x: start.x, start_y: start.y, end_x: w.x, end_y: w.y,
-          expected_layout_rev: layoutRev(),
-        };
-        const run = async () => {
-          if (tool === "split") {
-            const res = await fetch(`${apiBase()}/api/v1/jobs/${jobId()}/dividers`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-            });
-            const json = await readBody(res);
-            renderLastEvent(json.data, json.message);
-          } else {
-            await postEvent("draw_wall", [], body);
+        }).catch((err) => setStatus(err.message, "err"));
+        return;
+      }
+      if (tool === "trace_room") {
+        if (tracePts.length >= 3) {
+          const first = worldToScreen(tracePts[0].x, tracePts[0].y);
+          const cur = worldToScreen(w.x, w.y);
+          if (Math.hypot(cur.x - first.x, cur.y - first.y) <= SNAP_PX) {
+            finishTraceRoom();
             return;
           }
-          await fetchJob();
-          await fetchLayout();
-          setStatus(`split → rev ${layoutRev()}`, "ok");
-        };
-        run().catch((err) => setStatus(err.message, "err"));
+        }
+        tracePts.push({ x: w.x, y: w.y });
+        draw();
       }
+    });
+    canvas.addEventListener("dblclick", () => {
+      if (tool === "trace_room" && tracePts.length >= 3) finishTraceRoom();
     });
     canvas.addEventListener("pointerup", () => { drag = null; canvas.classList.remove("dragging"); });
     canvas.addEventListener("pointermove", (e) => {
-      const rect = canvas.getBoundingClientRect(), sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const rect = canvas.getBoundingClientRect();
       if (drag) {
         view.ox = drag.ox + (e.clientX - drag.x);
         view.oy = drag.oy + (e.clientY - drag.y);
@@ -480,18 +783,22 @@
         return;
       }
       if (!layout) return;
-      const w = screenToWorld(sx, sy);
-      if (pendingLine) pendingLine.hover = w;
-      hoverHit = roomsOf(layout).find((r) => pointInPoly(w.x, w.y, r.boundary || [])) || null;
-      const faceHit = (!hoverHit && document.getElementById("showfaces").checked)
-        ? faces.find((f) => pointInPoly(w.x, w.y, f.boundary || []))
-        : null;
-      if (hoverHit) {
-        hoverEl.textContent = `${hoverHit.name || hoverHit.kind}\nid ${hoverHit.id}\narea ${hoverHit.area_m2?.toFixed?.(2) ?? "?"} m²\n${w.x.toFixed(2)}, ${w.y.toFixed(2)} m`;
-      } else if (faceHit) {
-        hoverEl.textContent = `face ${faceHit.predicted_class}\nid ${faceHit.id}\narea ${faceHit.area_m2?.toFixed?.(2) ?? "?"} m²\naccepted_as_room ${faceHit.accepted_as_room}`;
+      const w = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      cursorWorld = w;
+      snapPoint = (tool === "draw_wall" || tool === "trace_room") ? findSnap(w) : null;
+      hoverHit = hitTest(w);
+      if (hoverHit?.kind === "fixture") {
+        const f = hoverHit.item;
+        hoverEl.textContent = `fixture ${f.block_name || f.layer || ""}\nmidpoint (${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\nroom ${f.room_id || "unassigned"}`;
+      } else if (hoverHit?.kind === "object") {
+        const o = hoverHit.item;
+        const vCount = (o.strokes || []).reduce((acc, st) => acc + st.length, 0);
+        hoverEl.textContent = `object ${o.block_name || o.layer || o.kind}\nverts ${vCount} · room ${o.room_id || "unassigned"}`;
+      } else if (hoverHit?.kind === "room") {
+        const r = hoverHit.item;
+        hoverEl.textContent = `${r.name || r.kind}\narea ${r.area_m2?.toFixed?.(2) ?? "?"} m² · objs ${(r.object_ids || []).length} · fix ${(r.fixture_ids || []).length}`;
       } else {
-        hoverEl.textContent = `${w.x.toFixed(2)}, ${w.y.toFixed(2)} m`;
+        hoverEl.textContent = `${(snapPoint || w).x.toFixed(3)}, ${(snapPoint || w).y.toFixed(3)} m${snapPoint ? " [SNAP]" : ""}`;
       }
       draw();
     });
@@ -504,9 +811,23 @@
       view.oy = sy + before.y * view.scale;
       draw();
     }, { passive: false });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { pendingLine = null; tracePts = []; draw(); }
+      if (e.key === "Enter" && tool === "trace_room") finishTraceRoom();
+    });
 
     document.querySelectorAll(".toolbar [data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => setTool(btn.dataset.tool));
+    });
+    ["layer-dxf", "layer-rooms", "layer-objects", "layer-fixtures", "layer-walls", "layer-openings", "layer-texts"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", draw);
+    });
+    document.getElementById("physical").addEventListener("change", () => { if (layout) { draw(); renderSelected(); setButtons(); } });
+    document.getElementById("showfaces").addEventListener("change", () => {
+      if (!layout) return;
+      if (checked("showfaces") && !faces.length) {
+        fetchFaces().then(() => { renderCounts(); draw(); }).catch((err) => setStatus(err.message, "err"));
+      } else draw();
     });
     document.getElementById("load").addEventListener("click", () => loadFromApi().catch((err) => setStatus(err.message, "err")));
     document.getElementById("health").addEventListener("click", () => {
@@ -515,50 +836,37 @@
         setStatus(`health ${d.status}  pg=${d.postgres.status} redis=${d.redis.status} store=${d.object_store.status}`, d.status === "ok" ? "ok" : "err");
       }).catch((err) => setStatus(err.message, "err"));
     });
-    document.getElementById("physical").addEventListener("change", () => { if (layout) { fit(); draw(); } });
-    document.getElementById("showfaces").addEventListener("change", () => {
-      if (!layout) return;
-      if (document.getElementById("showfaces").checked && !faces.length) {
-        fetchFaces().then(() => { renderCounts(); draw(); }).catch((err) => setStatus(err.message, "err"));
-      } else draw();
-    });
-    document.getElementById("dxf").addEventListener("change", (e) => {
+    document.getElementById("cad").addEventListener("change", (e) => {
       const file = e.target.files?.[0]; if (!file) return;
-      uploadDxf(file).catch((err) => setStatus(err.message, "err"));
+      uploadCad(file).catch((err) => setStatus(err.message, "err"));
       e.target.value = "";
     });
     document.getElementById("file").addEventListener("change", (e) => {
       const file = e.target.files?.[0]; if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        try { applyLayout(unwrapLayout(JSON.parse(reader.result))); setStatus("Loaded " + file.name, "ok"); }
+        try { applyLayout(unwrapLayout(JSON.parse(reader.result)), false); setStatus("Loaded " + file.name, "ok"); }
         catch (err) { setStatus(err.message, "err"); }
       };
       reader.readAsText(file);
     });
+    document.getElementById("export-studio").addEventListener("click", exportStudioJson);
+    document.getElementById("conv-room").addEventListener("click", () => runConversion("room"));
+    document.getElementById("conv-object").addEventListener("click", () => runConversion("object"));
+    document.getElementById("conv-fixture").addEventListener("click", () => runConversion("fixture"));
     document.getElementById("delete").addEventListener("click", () => {
-      postEvent("delete_room", selected, {}).then(() => { selected = []; renderSelected(); }).catch((err) => setStatus(err.message, "err"));
+      postEvent("delete_room", selectedByKind("room"), {}).then(() => { selected = []; renderSelected(); setButtons(); }).catch((err) => setStatus(err.message, "err"));
     });
     document.getElementById("merge").addEventListener("click", () => {
-      postEvent("merge_rooms", selected, {}).then(() => { selected = []; renderSelected(); }).catch((err) => setStatus(err.message, "err"));
+      postEvent("merge_rooms", selectedByKind("room"), {}).then(() => { selected = []; renderSelected(); setButtons(); }).catch((err) => setStatus(err.message, "err"));
     });
     document.getElementById("rename").addEventListener("click", () => {
       const name = prompt("Room name");
       if (!name) return;
-      postEvent("rename_room", selected, { name }).catch((err) => setStatus(err.message, "err"));
+      postEvent("rename_room", selectedByKind("room"), { name }).catch((err) => setStatus(err.message, "err"));
     });
     document.getElementById("undo").addEventListener("click", () => {
       postEvent("undo", [], {}).catch((err) => setStatus(err.message, "err"));
-    });
-    document.getElementById("accept").addEventListener("click", () => {
-      fetch(`${apiBase()}/api/v1/jobs/${jobId()}/accept`, { method: "POST" })
-        .then(readBody)
-        .then(async (body) => {
-          renderLastEvent(body.data, body.message);
-          await fetchJob(); await fetchLayout();
-          setStatus(`accept → rev ${layoutRev()}`, "ok");
-        })
-        .catch((err) => setStatus(err.message, "err"));
     });
     document.getElementById("cleardiv").addEventListener("click", () => {
       fetch(`${apiBase()}/api/v1/jobs/${jobId()}/dividers`, { method: "DELETE" })
@@ -566,8 +874,31 @@
         .then(async (body) => {
           const events = body.data?.events || [];
           renderLastEvent(events.at(-1), body.message);
-          await fetchJob(); await fetchLayout();
-          setStatus(`cleared ${events.length} divider event(s)`, "ok");
+          await fetchJob(); await fetchLayout(true);
+          setStatus(`cleared ${events.length} closing wall(s)`, "ok");
+        })
+        .catch((err) => setStatus(err.message, "err"));
+    });
+    document.getElementById("reset").addEventListener("click", () => {
+      if (!confirm("Reset layout to revision 0 and clear all feedback events?")) return;
+      fetch(`${apiBase()}/api/v1/jobs/${jobId()}/reset`, { method: "POST" })
+        .then(readBody)
+        .then(async (body) => {
+          selected = [];
+          await fetchJob();
+          applyLayout(unwrapLayout(body), true);
+          renderLastEvent(null, body.message);
+          setStatus("Reset to rev 0", "ok");
+        })
+        .catch((err) => setStatus(err.message, "err"));
+    });
+    document.getElementById("accept").addEventListener("click", () => {
+      fetch(`${apiBase()}/api/v1/jobs/${jobId()}/accept`, { method: "POST" })
+        .then(readBody)
+        .then(async (body) => {
+          renderLastEvent(body.data, body.message);
+          await fetchJob(); await fetchLayout(true);
+          setStatus(`accept → rev ${layoutRev()}`, "ok");
         })
         .catch((err) => setStatus(err.message, "err"));
     });

@@ -52,13 +52,25 @@ def compile_job_artifacts(
         source = label_source_for(event.actor, event.action)
         weight = weight_for(source)
         action = event.action
-        if action == FeedbackAction.UNDO:
+        if action in {
+            FeedbackAction.UNDO,
+            FeedbackAction.RENAME_ROOM,
+            FeedbackAction.CREATE_ROOM,
+            FeedbackAction.OBJECT_TO_ROOM,
+            FeedbackAction.FIXTURE_TO_ROOM,
+            FeedbackAction.OBJECT_TO_FIXTURE,
+            FeedbackAction.FIXTURE_TO_OBJECT,
+        }:
             continue
-        if action == FeedbackAction.RENAME_ROOM:
-            continue
-        if action == FeedbackAction.DELETE_ROOM:
+        if action in {
+            FeedbackAction.DELETE_ROOM,
+            FeedbackAction.ROOM_TO_OBJECT,
+            FeedbackAction.ROOM_TO_FIXTURE,
+        }:
             for target in event.target_ids:
                 face_id = _physical_face_id(physical_layout, target)
+                if action != FeedbackAction.DELETE_ROOM and face_id not in physical_ids:
+                    continue
                 lake.face_cls.append(
                     _face_row(
                         job_id=job_id,

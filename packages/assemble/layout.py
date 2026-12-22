@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from packages.assemble.objects import PlacedObject
+from packages.assemble.objects import PlacedObject, strokes_from_geometry
 from packages.assemble.rooms import PhysicalRoom
 from packages.assemble.texts import LayoutText
 from packages.assemble.validation import assert_layout_invariants
@@ -10,6 +10,7 @@ from packages.common.geometry import aspect_ratio
 from packages.contracts.dto.common import BBoxDto, PointDto, WarningDto
 from packages.contracts.dto.layout import (
     DimensionsDto,
+    DrawingEntityDto,
     LayoutDto,
     LayoutMetaDto,
     LightDto,
@@ -33,6 +34,10 @@ def _ring(geom) -> list[PointDto]:
     if len(coords) >= 2 and coords[0] == coords[-1]:
         coords = coords[:-1]
     return [PointDto(x=float(x), y=float(y)) for x, y, *_ in coords]
+
+
+def _strokes_dto(strokes: tuple[tuple[tuple[float, float], ...], ...]) -> list[list[PointDto]]:
+    return [[PointDto(x=float(x), y=float(y)) for x, y in stroke] for stroke in strokes if stroke]
 
 
 def _room_dto(room: PhysicalRoom, selectable: bool = True) -> RoomDto:
@@ -80,16 +85,42 @@ def _opening_dto(portal: Portal) -> OpeningDto:
 
 
 def _object_dto(obj: PlacedObject) -> ObjectDto:
+    strokes = obj.strokes if obj.strokes else strokes_from_geometry(obj.geometry)
     return ObjectDto(
         id=obj.id,
         kind=obj.kind,
         center=PointDto(x=obj.center[0], y=obj.center[1]),
         bbox=_bbox(obj.bbox),
+        strokes=_strokes_dto(strokes),
         layer=obj.layer,
         block_name=obj.block_name,
         room_id=obj.room_id,
         confidence=obj.confidence,
     )
+
+
+def _drawing_entities(document: Document) -> list[DrawingEntityDto]:
+    entities: list[DrawingEntityDto] = []
+    for prim in document.primitives:
+        if prim.kind.value == "text" or prim.attributes.get("measurement"):
+            continue
+        strokes = strokes_from_geometry(prim.geometry)
+        if not strokes:
+            continue
+        closed = bool(prim.attributes.get("closed")) or prim.kind.value in {"circle", "hatch"}
+        if not closed and len(strokes) == 1 and len(strokes[0]) >= 4 and strokes[0][0] == strokes[0][-1]:
+            closed = True
+        entities.append(
+            DrawingEntityDto(
+                id=prim.id,
+                kind=prim.kind.value,
+                layer=prim.layer,
+                block_name=prim.block_name,
+                closed=closed,
+                strokes=_strokes_dto(strokes),
+            )
+        )
+    return entities
 
 
 def build_layout_dto(
@@ -170,6 +201,7 @@ def build_layout_dto(
         ],
         lights=[],
         virtual_dividers=[],
+        drawing_entities=_drawing_entities(document),
         warnings=warnings,
     )
     assert_layout_invariants(layout)

@@ -24,6 +24,75 @@
   },
   "layout": {
     "doors": [],
+    "drawing_entities": [
+      {
+        "block_name": null,
+        "closed": true,
+        "kind": "lwpolyline",
+        "layer": "WALL",
+        "strokes": [
+          [
+            {
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "x": 10.0,
+              "y": 0.0
+            },
+            {
+              "x": 10.0,
+              "y": 8.0
+            },
+            {
+              "x": 0.0,
+              "y": 8.0
+            },
+            {
+              "x": 0.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      },
+      {
+        "block_name": null,
+        "closed": false,
+        "kind": "line",
+        "layer": "WALL",
+        "strokes": [
+          [
+            {
+              "x": 0.0,
+              "y": 4.0
+            },
+            {
+              "x": 10.0,
+              "y": 4.0
+            }
+          ]
+        ]
+      },
+      {
+        "block_name": null,
+        "closed": false,
+        "kind": "line",
+        "layer": "WALL",
+        "strokes": [
+          [
+            {
+              "x": 5.0,
+              "y": 0.0
+            },
+            {
+              "x": 5.0,
+              "y": 4.0
+            }
+          ]
+        ]
+      }
+    ],
+    "fixtures": [],
     "lights": [],
     "meta": {
       "configuration_hash": "657b4f3c5e7156fed7c5d0ab191f92dd76275b07c94fd007a58219a827245d2e",
@@ -89,6 +158,7 @@
           "width_m": 5.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "242db60f6b94e79727681ab5d7b72840e4ae15ef1afe48f445b2d1e9d422ac84",
         "kind": "indoor",
         "name": null,
@@ -141,6 +211,7 @@
           "width_m": 5.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "5e1620501e556600fd8a1f4cedf8fbc110f11fc23d8f543f9b4645ff5516a371",
         "kind": "indoor",
         "name": null,
@@ -197,6 +268,7 @@
           "width_m": 10.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "c585bcf3dad2f851b78d8d521e0b9b626b1ab5c2b4c33c408133417a7e5e52f3",
         "kind": "indoor",
         "name": null,
@@ -251,6 +323,7 @@
           "width_m": 5.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "242db60f6b94e79727681ab5d7b72840e4ae15ef1afe48f445b2d1e9d422ac84",
         "kind": "indoor",
         "name": null,
@@ -303,6 +376,7 @@
           "width_m": 5.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "5e1620501e556600fd8a1f4cedf8fbc110f11fc23d8f543f9b4645ff5516a371",
         "kind": "indoor",
         "name": null,
@@ -359,6 +433,7 @@
           "width_m": 10.0
         },
         "door_ids": [],
+        "fixture_ids": [],
         "id": "c585bcf3dad2f851b78d8d521e0b9b626b1ab5c2b4c33c408133417a7e5e52f3",
         "kind": "indoor",
         "name": null,
@@ -375,6 +450,7 @@
       }
     ],
     "texts": [],
+    "unassigned_fixtures": [],
     "unassigned_objects": [],
     "unit": "m",
     "virtual_dividers": [],
