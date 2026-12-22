@@ -19,6 +19,7 @@ from packages.store.events import EventStore
 from packages.store.feedback import load_faces, submit_feedback, undo_dividers
 from packages.store.snapshots import SnapshotStore
 from packages.common.errors import (
+    InvalidFeedbackActionError,
     JobFailedError,
     JobNotFoundError,
     JobNotReadyError,
@@ -47,20 +48,7 @@ def create_divider(
     events: EventStore = Depends(event_store),
     snaps: SnapshotStore = Depends(snapshot_store),
 ) -> FeedbackEventResponse:
-    request = FeedbackEventRequest(
-        action=FeedbackAction.SPLIT,
-        target_ids=[],
-        payload={
-            "start_x": body.start_x,
-            "start_y": body.start_y,
-            "end_x": body.end_x,
-            "end_y": body.end_y,
-        },
-        expected_layout_rev=body.expected_layout_rev,
-        actor="user",
-    )
-    dto = submit_feedback(job_id, request, jobs=jobs, events=events, snapshots=snaps)
-    return FeedbackEventResponse(success=True, data=dto, message="Divider persisted")
+    raise InvalidFeedbackActionError("split tool is disabled")
 
 
 @router.delete("/jobs/{job_id}/dividers", response_model=FeedbackEventListResponse)

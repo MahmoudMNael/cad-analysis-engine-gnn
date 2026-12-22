@@ -64,42 +64,52 @@ def test_prepare_mark_entity_requires_class():
     assert prepared.payload["class"] == "wall"
 
 
-def test_prepare_split_requires_partition():
+def test_prepare_split_is_disabled():
+    from packages.common.errors import InvalidFeedbackActionError
+
     layout = _layout(_room("r1", 0, 0, 5, 4))
     try:
         prepare_feedback(
             action=FeedbackAction.SPLIT,
             target_ids=["r1"],
-            payload={"start_x": 100.0, "start_y": 100.0, "end_x": 101.0, "end_y": 101.0},
+            payload={"start_x": 2.5, "start_y": -1.0, "end_x": 2.5, "end_y": 5.0},
             actor="user",
             layout=layout,
             events=[],
         )
-        raise AssertionError("expected invalid target")
+        raise AssertionError("expected invalid feedback action")
+    except InvalidFeedbackActionError as exc:
+        assert "disabled" in exc.detail.lower()
+
+
+def test_prepare_create_room_validates_boundary():
+    layout = _layout(_room("r1", 0, 0, 5, 4))
+    prepared = prepare_feedback(
+        action=FeedbackAction.CREATE_ROOM,
+        target_ids=[],
+        payload={
+            "boundary": [{"x": 6, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 4}, {"x": 6, "y": 4}],
+            "name": " Living ",
+        },
+        actor="user",
+        layout=layout,
+        events=[],
+    )
+    assert prepared.payload["name"] == "Living"
+    assert len(prepared.payload["boundary"]) == 4
+
+    try:
+        prepare_feedback(
+            action=FeedbackAction.CREATE_ROOM,
+            target_ids=[],
+            payload={"boundary": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 2, "y": 0}]},
+            actor="user",
+            layout=layout,
+            events=[],
+        )
+        raise AssertionError("expected invalid target for degenerate polygon")
     except InvalidTargetError:
         pass
-    prepared = prepare_feedback(
-        action=FeedbackAction.SPLIT,
-        target_ids=["r1"],
-        payload={"start_x": 2.5, "start_y": -1.0, "end_x": 2.5, "end_y": 5.0},
-        actor="user",
-        layout=layout,
-        events=[],
-    )
-    assert prepared.target_ids == ["r1"]
-
-
-def test_prepare_split_without_targets_scopes_to_the_stroked_room():
-    layout = _layout(_room("left", 0, 0, 5, 4), _room("right", 5, 0, 10, 4))
-    prepared = prepare_feedback(
-        action=FeedbackAction.SPLIT,
-        target_ids=[],
-        payload={"start_x": 2.5, "start_y": 0.0, "end_x": 2.5, "end_y": 4.0},
-        actor="user",
-        layout=layout,
-        events=[],
-    )
-    assert prepared.target_ids == ["left"]
 
 
 def test_prepare_undo_without_history():
