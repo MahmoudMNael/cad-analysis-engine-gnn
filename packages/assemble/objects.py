@@ -28,6 +28,8 @@ class PlacedObject:
     block_name: str | None
     room_id: str | None
     confidence: float
+    strokes: tuple[tuple[tuple[float, float], ...], ...] = ()
+    primitive_ids: tuple[str, ...] = ()
 
 
 def assemble_objects(
@@ -79,6 +81,8 @@ def assemble_objects(
             block_name=obj.block_name,
             room_id=room_id,
             confidence=obj.confidence,
+            strokes=obj.strokes,
+            primitive_ids=obj.primitive_ids,
         )
         if room_id:
             assigned.append(obj)
@@ -174,6 +178,33 @@ def _boxes_close(
     return gap_x <= gap_m and gap_y <= gap_m
 
 
+def strokes_from_geometry(geom: BaseGeometry) -> tuple[tuple[tuple[float, float], ...], ...]:
+    if geom is None or geom.is_empty:
+        return ()
+    gtype = geom.geom_type
+    if gtype in {"LineString", "LinearRing"}:
+        coords = tuple((float(x), float(y)) for x, y, *_ in geom.coords)
+        return (coords,) if len(coords) >= 2 else ()
+    if gtype == "Polygon":
+        out: list[tuple[tuple[float, float], ...]] = []
+        ext = tuple((float(x), float(y)) for x, y, *_ in geom.exterior.coords)
+        if len(ext) >= 3:
+            out.append(ext)
+        for ring in geom.interiors:
+            coords = tuple((float(x), float(y)) for x, y, *_ in ring.coords)
+            if len(coords) >= 3:
+                out.append(coords)
+        return tuple(out)
+    if gtype == "Point":
+        return (((float(geom.x), float(geom.y)),),)
+    if hasattr(geom, "geoms"):
+        out = []
+        for part in geom.geoms:
+            out.extend(strokes_from_geometry(part))
+        return tuple(out)
+    return ()
+
+
 def _placed_from_group(group: list[Primitive], scores: dict[str, EntityScore]) -> PlacedObject:
     if len(group) == 1:
         prim = group[0]
@@ -189,15 +220,21 @@ def _placed_from_group(group: list[Primitive], scores: dict[str, EntityScore]) -
             block_name=prim.block_name,
             room_id=None,
             confidence=conf,
+            strokes=strokes_from_geometry(prim.geometry),
+            primitive_ids=(prim.id,),
         )
     minx = min(p.bbox.minx for p in group)
     miny = min(p.bbox.miny for p in group)
     maxx = max(p.bbox.maxx for p in group)
     maxy = max(p.bbox.maxy for p in group)
     center = ((minx + maxx) * 0.5, (miny + maxy) * 0.5)
-    object_id = stable_hash("object", [center], {"members": ",".join(sorted(p.id for p in group))})
+    prim_ids = tuple(sorted(p.id for p in group))
+    object_id = stable_hash("object", [center], {"members": ",".join(prim_ids)})
     confs = [scores[p.id].confidence for p in group if p.id in scores]
     primary = max(group, key=lambda p: p.length)
+    strokes: list[tuple[tuple[float, float], ...]] = []
+    for prim in sorted(group, key=lambda p: p.id):
+        strokes.extend(strokes_from_geometry(prim.geometry))
     return PlacedObject(
         id=object_id,
         kind="furniture",
@@ -208,4 +245,6 @@ def _placed_from_group(group: list[Primitive], scores: dict[str, EntityScore]) -
         block_name=primary.block_name,
         room_id=None,
         confidence=max(confs) if confs else 0.5,
+        strokes=tuple(strokes),
+        primitive_ids=prim_ids,
     )

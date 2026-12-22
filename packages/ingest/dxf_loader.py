@@ -117,7 +117,12 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
             start, end = entity.dxf.start, entity.dxf.end
             return LineString([(float(start.x), float(start.y)), (float(end.x), float(end.y))]), attrs
         if dxftype == "LWPOLYLINE":
-            points = [(float(p[0]), float(p[1])) for p in entity.get_points("xy")]
+            if getattr(entity, "has_arc", False):
+                from ezdxf import path as ezdxf_path
+
+                points = [(float(p.x), float(p.y)) for p in ezdxf_path.make_path(entity).flattening(0.01)]
+            else:
+                points = [(float(p[0]), float(p[1])) for p in entity.get_points("xy")]
             if len(points) < 2:
                 return None, attrs
             if entity.closed and points[0] != points[-1]:
@@ -149,7 +154,7 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
         if dxftype == "CIRCLE":
             center = entity.dxf.center
             radius = float(entity.dxf.radius)
-            attrs.update({"center": (float(center.x), float(center.y)), "radius": radius})
+            attrs.update({"center": (float(center.x), float(center.y)), "radius": radius, "closed": True})
             pts = _flatten_points(entity)
             if len(pts) >= 3:
                 if pts[0] != pts[-1]:

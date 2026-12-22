@@ -64,3 +64,43 @@ def test_same_block_nearby_parts_cluster_to_one_object():
     assert len(placed) == 2
     assert all(obj.room_id == "r1" for obj in placed)
     assert rooms[0].object_ids
+    clustered = next(obj for obj in placed if len(obj.primitive_ids) == 2)
+    assert set(clustered.primitive_ids) == {"a", "b"}
+    assert clustered.strokes == (
+        ((1.0, 1.0), (1.4, 1.0)),
+        ((1.0, 1.0), (1.0, 1.4)),
+    )
+
+
+def test_curved_lwpolyline_and_drawing_entities_preserved(tmp_path):
+    from pathlib import Path
+    from tests.helpers.dxf_builder import write_simple_dxf
+    from tests.helpers.pipeline import run_dxf
+
+    def builder(msp):
+        # Rectangle with a bulge on the top edge (quarter-circle/semicircle arc)
+        msp.add_lwpolyline(
+            [(0, 0, 0), (4000, 0, 0), (4000, 3000, 0.5), (0, 3000, 0)],
+            format="xyb",
+            close=True,
+            dxfattribs={"layer": "A-WALL"},
+        )
+        msp.add_circle((2000, 1500), radius=300, dxfattribs={"layer": "FURNITURE"})
+
+    dxf_path = write_simple_dxf(Path(tmp_path) / "curved.dxf", builder)
+    result = run_dxf(dxf_path, job_id="test-curved")
+    layout = result.layout
+    assert len(layout.drawing_entities) == 2
+    wall_ent = next(e for e in layout.drawing_entities if e.layer == "A-WALL")
+    circle_ent = next(e for e in layout.drawing_entities if e.layer == "FURNITURE")
+    assert wall_ent.closed is True
+    assert circle_ent.closed is True
+    # Bulge flattening produces more than 5 vertices for the curved polyline
+    assert len(wall_ent.strokes) == 1
+    assert len(wall_ent.strokes[0]) > 5
+    # Furniture circle object keeps exact stroke vertices
+    all_objs = [*layout.objects, *layout.unassigned_objects]
+    assert len(all_objs) == 1
+    assert len(all_objs[0].strokes) == 1
+    assert len(all_objs[0].strokes[0]) >= 8
+
