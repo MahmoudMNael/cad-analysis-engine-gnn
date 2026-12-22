@@ -123,11 +123,26 @@ class OpeningDto(ApiModel):
         return _confidence(value)
 
 
+class DrawingEntityDto(ApiModel):
+    id: str
+    kind: str
+    layer: str | None = None
+    block_name: str | None = None
+    closed: bool = False
+    strokes: list[list[PointDto]] = Field(default_factory=list)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        return require_non_empty_id(value)
+
+
 class ObjectDto(ApiModel):
     id: str
     kind: str = "furniture"
     center: PointDto
     bbox: BBoxDto
+    strokes: list[list[PointDto]] = Field(default_factory=list)
     layer: str | None = None
     block_name: str | None = None
     room_id: str | None = None
@@ -242,6 +257,7 @@ class LayoutDto(ApiModel):
     texts: list[TextDto] = Field(default_factory=list)
     lights: list[LightDto] = Field(default_factory=list)
     virtual_dividers: list[VirtualDividerDto] = Field(default_factory=list)
+    drawing_entities: list[DrawingEntityDto] = Field(default_factory=list)
     warnings: list[WarningDto] = Field(default_factory=list)
 
     @model_validator(mode="after")

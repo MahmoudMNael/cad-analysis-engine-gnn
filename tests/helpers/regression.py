@@ -32,7 +32,7 @@ def stable_layout(layout_dict: dict[str, Any]) -> dict[str, Any]:
     for key in ("rooms", "physical_rooms"):
         for room in out.get(key) or []:
             room["object_ids"] = []
-    for key in ("objects", "unassigned_objects", "texts"):
+    for key in ("objects", "unassigned_objects", "texts", "drawing_entities"):
         for item in out.get(key) or []:
             item.pop("id", None)
     return out
