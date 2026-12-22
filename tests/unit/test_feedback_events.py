@@ -137,3 +137,46 @@ def test_prepare_undo_already_retracted():
         raise AssertionError("expected already retracted")
     except EventAlreadyRetractedError:
         pass
+
+
+def test_prepare_conversions_validate_targets():
+    from packages.contracts.dto.common import BBoxDto, PointDto
+    from packages.contracts.dto.layout import ObjectDto
+
+    obj = ObjectDto(
+        id="obj1",
+        kind="furniture",
+        center=PointDto(x=2.0, y=2.0),
+        bbox=BBoxDto(min_x=1.0, min_y=1.0, max_x=3.0, max_y=3.0),
+        strokes=[[PointDto(x=1.0, y=1.0), PointDto(x=3.0, y=1.0), PointDto(x=3.0, y=3.0), PointDto(x=1.0, y=3.0)]],
+    )
+    layout = _layout(_room("r1", 0, 0, 5, 4)).model_copy(update={"objects": [obj]})
+    for action, tid in (
+        (FeedbackAction.ROOM_TO_OBJECT, "r1"),
+        (FeedbackAction.ROOM_TO_FIXTURE, "r1"),
+        (FeedbackAction.OBJECT_TO_FIXTURE, "obj1"),
+        (FeedbackAction.OBJECT_TO_ROOM, "obj1"),
+    ):
+        prepared = prepare_feedback(
+            action=action,
+            target_ids=[tid],
+            payload={},
+            actor="user",
+            layout=layout,
+            events=[],
+        )
+        assert prepared.target_ids == [tid]
+
+    try:
+        prepare_feedback(
+            action=FeedbackAction.OBJECT_TO_FIXTURE,
+            target_ids=["missing"],
+            payload={},
+            actor="user",
+            layout=layout,
+            events=[],
+        )
+        raise AssertionError("expected invalid target")
+    except InvalidTargetError:
+        pass
+

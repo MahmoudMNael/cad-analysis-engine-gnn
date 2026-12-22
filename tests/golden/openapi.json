@@ -669,6 +669,12 @@
           "connect_nodes",
           "mark_entity",
           "rename_room",
+          "room_to_object",
+          "object_to_room",
+          "object_to_fixture",
+          "fixture_to_object",
+          "room_to_fixture",
+          "fixture_to_room",
           "undo"
         ],
         "title": "FeedbackAction",
@@ -844,6 +850,82 @@
           "data"
         ],
         "title": "FeedbackEventResponse",
+        "type": "object"
+      },
+      "FixtureDto": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBoxDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "block_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Name"
+          },
+          "confidence": {
+            "default": 1.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "midpoint": {
+            "$ref": "#/components/schemas/PointDto"
+          },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          },
+          "strokes": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/PointDto"
+              },
+              "type": "array"
+            },
+            "title": "Strokes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "midpoint"
+        ],
+        "title": "FixtureDto",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1173,6 +1255,13 @@
             "title": "Drawing Entities",
             "type": "array"
           },
+          "fixtures": {
+            "items": {
+              "$ref": "#/components/schemas/FixtureDto"
+            },
+            "title": "Fixtures",
+            "type": "array"
+          },
           "lights": {
             "items": {
               "$ref": "#/components/schemas/LightDto"
@@ -1209,6 +1298,13 @@
               "$ref": "#/components/schemas/TextDto"
             },
             "title": "Texts",
+            "type": "array"
+          },
+          "unassigned_fixtures": {
+            "items": {
+              "$ref": "#/components/schemas/FixtureDto"
+            },
+            "title": "Unassigned Fixtures",
             "type": "array"
           },
           "unassigned_objects": {
@@ -1727,6 +1823,13 @@
               "type": "string"
             },
             "title": "Door Ids",
+            "type": "array"
+          },
+          "fixture_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fixture Ids",
             "type": "array"
           },
           "id": {

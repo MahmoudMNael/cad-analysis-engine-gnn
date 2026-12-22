@@ -259,3 +259,111 @@ def test_split_stops_at_island_room():
     assert not any(
         min(d.start.y, d.end.y) >= 4.5 and max(d.start.y, d.end.y) >= 7.5 for d in derived.virtual_dividers
     )
+
+
+def _sample_object(obj_id: str, minx: float, miny: float, maxx: float, maxy: float):
+    from packages.contracts.dto.layout import ObjectDto
+
+    return ObjectDto(
+        id=obj_id,
+        kind="furniture",
+        center=PointDto(x=(minx + maxx) * 0.5, y=(miny + maxy) * 0.5),
+        bbox=BBoxDto(min_x=minx, min_y=miny, max_x=maxx, max_y=maxy),
+        strokes=[
+            [
+                PointDto(x=minx, y=miny),
+                PointDto(x=maxx, y=miny),
+                PointDto(x=maxx, y=maxy),
+                PointDto(x=minx, y=maxy),
+                PointDto(x=minx, y=miny),
+            ]
+        ],
+        layer="FURNITURE",
+        block_name="LAMP-1",
+    )
+
+
+def test_three_way_conversions_preserve_geometry_and_midpoint():
+    outer = _room("outer", 0, 0, 10, 8)
+    inner_obj = _sample_object("obj1", 2, 2, 4, 3)
+    base = _layout(outer)
+    base = base.model_copy(update={"unassigned_objects": [inner_obj]})
+
+    # Object -> Fixture
+    d1 = reduce_view(base, [_event(FeedbackAction.OBJECT_TO_FIXTURE, target_ids=["obj1"], sequence=1)])
+    assert d1.objects == [] and d1.unassigned_objects == []
+    assert len(d1.fixtures) == 1
+    fix = d1.fixtures[0]
+    assert fix.midpoint.x == 3.0 and fix.midpoint.y == 2.5
+    assert fix.room_id == "outer"
+    assert d1.rooms[0].fixture_ids == [fix.id]
+    assert len(fix.strokes) == 1 and len(fix.strokes[0]) == 5
+
+    # Fixture -> Object
+    d2 = reduce_view(
+        base,
+        [
+            _event(FeedbackAction.OBJECT_TO_FIXTURE, target_ids=["obj1"], sequence=1),
+            _event(FeedbackAction.FIXTURE_TO_OBJECT, target_ids=[fix.id], sequence=2),
+        ],
+    )
+    assert d2.fixtures == []
+    assert len(d2.objects) == 1
+    obj_back = d2.objects[0]
+    assert obj_back.room_id == "outer"
+    assert len(obj_back.strokes) == 1 and len(obj_back.strokes[0]) == 5
+
+    # Object -> Room
+    d3 = reduce_view(base, [_event(FeedbackAction.OBJECT_TO_ROOM, target_ids=["obj1"], sequence=1)])
+    assert d3.objects == []
+    assert len(d3.rooms) == 2
+    promoted = next(r for r in d3.rooms if r.physical_room_id is None)
+    assert abs(promoted.area_m2 - 2.0) < 1e-6
+
+    # Fixture -> Room
+    d4 = reduce_view(
+        base,
+        [
+            _event(FeedbackAction.OBJECT_TO_FIXTURE, target_ids=["obj1"], sequence=1),
+            _event(FeedbackAction.FIXTURE_TO_ROOM, target_ids=[fix.id], sequence=2),
+        ],
+    )
+    assert d4.fixtures == []
+    assert len(d4.rooms) == 2
+    fix_room = next(r for r in d4.rooms if r.physical_room_id is None)
+    assert abs(fix_room.area_m2 - 2.0) < 1e-6
+
+    # Room -> Object
+    d5 = reduce_view(base, [_event(FeedbackAction.ROOM_TO_OBJECT, target_ids=["outer"], sequence=1)])
+    assert d5.rooms == []
+    assert len(d5.unassigned_objects) == 2
+    room_obj = next(o for o in d5.unassigned_objects if o.id != "obj1")
+    assert abs(room_obj.center.x - 5.0) < 1e-6
+    assert abs(room_obj.center.y - 4.0) < 1e-6
+
+    # Room -> Fixture
+    d6 = reduce_view(base, [_event(FeedbackAction.ROOM_TO_FIXTURE, target_ids=["outer"], sequence=1)])
+    assert d6.rooms == []
+    assert len(d6.unassigned_fixtures) == 1
+    assert abs(d6.unassigned_fixtures[0].midpoint.x - 5.0) < 1e-6
+    assert abs(d6.unassigned_fixtures[0].midpoint.y - 4.0) < 1e-6
+
+
+def test_stroke_midpoint_fallback_assigns_object_when_center_misses():
+    from packages.contracts.dto.layout import ObjectDto
+
+    room = _room("r1", 0, 0, 5, 4)
+    # Center is at (6, 2) outside room, but stroke enters (1, 2) -> (11, 2)
+    spanning = ObjectDto(
+        id="span1",
+        kind="furniture",
+        center=PointDto(x=6.0, y=2.0),
+        bbox=BBoxDto(min_x=1.0, min_y=2.0, max_x=11.0, max_y=2.0),
+        strokes=[[PointDto(x=1.0, y=2.0), PointDto(x=11.0, y=2.0)]],
+    )
+    layout = _layout(room).model_copy(update={"unassigned_objects": [spanning]})
+    derived = reduce_view(layout, [])
+    assert len(derived.objects) == 1
+    assert derived.objects[0].room_id == "r1"
+    assert derived.rooms[0].object_ids == ["span1"]
+

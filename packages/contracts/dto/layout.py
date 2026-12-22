@@ -58,6 +58,7 @@ class RoomDto(ApiModel):
     door_ids: list[str] = Field(default_factory=list)
     window_ids: list[str] = Field(default_factory=list)
     object_ids: list[str] = Field(default_factory=list)
+    fixture_ids: list[str] = Field(default_factory=list)
     physical_room_id: str | None = None
     parent_room_id: str | None = None
     dimensions: DimensionsDto | None = None
@@ -142,6 +143,27 @@ class ObjectDto(ApiModel):
     kind: str = "furniture"
     center: PointDto
     bbox: BBoxDto
+    strokes: list[list[PointDto]] = Field(default_factory=list)
+    layer: str | None = None
+    block_name: str | None = None
+    room_id: str | None = None
+    confidence: float = 1.0
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        return require_non_empty_id(value)
+
+    @field_validator("confidence")
+    @classmethod
+    def _conf(cls, value: float) -> float:
+        return _confidence(value)
+
+
+class FixtureDto(ApiModel):
+    id: str
+    midpoint: PointDto
+    bbox: BBoxDto | None = None
     strokes: list[list[PointDto]] = Field(default_factory=list)
     layer: str | None = None
     block_name: str | None = None
@@ -254,6 +276,8 @@ class LayoutDto(ApiModel):
     windows: list[OpeningDto] = Field(default_factory=list)
     objects: list[ObjectDto] = Field(default_factory=list)
     unassigned_objects: list[ObjectDto] = Field(default_factory=list)
+    fixtures: list[FixtureDto] = Field(default_factory=list)
+    unassigned_fixtures: list[FixtureDto] = Field(default_factory=list)
     texts: list[TextDto] = Field(default_factory=list)
     lights: list[LightDto] = Field(default_factory=list)
     virtual_dividers: list[VirtualDividerDto] = Field(default_factory=list)
