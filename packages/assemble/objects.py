@@ -61,15 +61,23 @@ def assemble_objects(
     tol = settings.object_assignment_tolerance_m
     for group in _cluster_furniture(furniture):
         obj = _placed_from_group(group, scores)
-        cx, cy = obj.center
-        probe = Point(cx, cy)
-        room_id = None
-        hits = set(room_index.query(expand_bounds(probe, tol)))
-        for room in rooms:
-            if room.id not in hits:
+        probes = [Point(obj.center[0], obj.center[1])]
+        for stroke in obj.strokes:
+            if not stroke:
                 continue
-            if room.geometry.buffer(tol).contains(probe):
-                room_id = room.id
+            mid = stroke[len(stroke) // 2]
+            probes.append(Point(mid[0], mid[1]))
+            probes.append(Point(stroke[0][0], stroke[0][1]))
+        room_id = None
+        for probe in probes:
+            hits = set(room_index.query(expand_bounds(probe, tol)))
+            for room in rooms:
+                if room.id not in hits:
+                    continue
+                if room.geometry.buffer(tol).contains(probe):
+                    room_id = room.id
+                    break
+            if room_id is not None:
                 break
         obj = PlacedObject(
             id=obj.id,

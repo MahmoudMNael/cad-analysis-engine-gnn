@@ -4,12 +4,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon, box as shapely_box
+from shapely.ops import polygonize_full, unary_union
+from shapely.validation import make_valid
 
 from packages.common.geometry import bbox_tuple, canonicalize_polygon_coords, canonicalize_unordered_pair
 from packages.common.hashing import stable_hash
 from packages.contracts.dto.common import BBoxDto, PointDto
-from packages.contracts.dto.layout import DimensionsDto, FaceDto, RoomDto, VirtualDividerDto
+from packages.contracts.dto.layout import (
+    DimensionsDto,
+    FaceDto,
+    FixtureDto,
+    ObjectDto,
+    RoomDto,
+    VirtualDividerDto,
+)
 from packages.contracts.enums import FeedbackAction
 
 COORD_PRECISION = 6
@@ -84,6 +93,85 @@ def ring_points(polygon: Polygon) -> list[PointDto]:
     return [PointDto(x=float(x), y=float(y)) for x, y, *_ in coords]
 
 
+def strokes_from_room(room: RoomDto) -> list[list[PointDto]]:
+    pts = [p.model_copy(deep=True) for p in room.boundary]
+    if len(pts) >= 2 and (pts[0].x != pts[-1].x or pts[0].y != pts[-1].y):
+        pts.append(pts[0].model_copy(deep=True))
+    return [pts] if len(pts) >= 3 else []
+
+
+def bbox_from_strokes(
+    strokes: Sequence[Sequence[PointDto]],
+    fallback: BBoxDto | None = None,
+) -> BBoxDto | None:
+    xs = [p.x for stroke in strokes for p in stroke]
+    ys = [p.y for stroke in strokes for p in stroke]
+    if not xs or not ys:
+        return fallback.model_copy(deep=True) if fallback is not None else None
+    return BBoxDto(min_x=min(xs), min_y=min(ys), max_x=max(xs), max_y=max(ys))
+
+
+def bbox_midpoint(
+    bbox: BBoxDto | None,
+    strokes: Sequence[Sequence[PointDto]] = (),
+    fallback: PointDto | None = None,
+) -> PointDto:
+    box = bbox or bbox_from_strokes(strokes)
+    if box is not None:
+        return PointDto(x=(box.min_x + box.max_x) * 0.5, y=(box.min_y + box.max_y) * 0.5)
+    if fallback is not None:
+        return fallback.model_copy(deep=True)
+    return PointDto(x=0.0, y=0.0)
+
+
+def _best_polygon(geom: Any) -> Polygon | None:
+    if geom is None or geom.is_empty:
+        return None
+    if geom.geom_type == "Polygon" and geom.area > 1e-9:
+        return geom
+    if geom.geom_type in {"MultiPolygon", "GeometryCollection"}:
+        polys = [g for g in geom.geoms if g.geom_type == "Polygon" and g.area > 1e-9]
+        if polys:
+            return max(polys, key=lambda p: p.area)
+    return None
+
+
+def polygon_from_strokes(
+    strokes: Sequence[Sequence[PointDto]],
+    bbox: BBoxDto | None = None,
+) -> Polygon | None:
+    """Reconstruct a valid positive-area polygon from strokes, with bbox fallback."""
+    lines = [
+        LineString([(p.x, p.y) for p in stroke])
+        for stroke in strokes
+        if len(stroke) >= 2
+    ]
+    if lines:
+        noded = unary_union(lines)
+        polys, *_ = polygonize_full(noded)
+        best = _best_polygon(polys)
+        if best is not None:
+            return _best_polygon(make_valid(best)) or best
+
+        # Try closing single/combined open ring
+        pts: list[tuple[float, float]] = [(p.x, p.y) for stroke in strokes for p in stroke]
+        if len(pts) >= 3:
+            ring = list(pts)
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            poly = _best_polygon(make_valid(Polygon(ring)))
+            if poly is not None:
+                return poly
+            hull = _best_polygon(make_valid(noded.convex_hull))
+            if hull is not None:
+                return hull
+
+    box = bbox or bbox_from_strokes(strokes)
+    if box is not None and box.max_x > box.min_x and box.max_y > box.min_y:
+        return shapely_box(box.min_x, box.min_y, box.max_x, box.max_y)
+    return None
+
+
 def room_from_polygon(
     polygon: Polygon,
     *,
@@ -98,6 +186,7 @@ def room_from_polygon(
     door_ids: Sequence[str] = (),
     window_ids: Sequence[str] = (),
     object_ids: Sequence[str] = (),
+    fixture_ids: Sequence[str] = (),
 ) -> RoomDto:
     minx, miny, maxx, maxy = bbox_tuple(polygon)
     centroid = polygon.centroid
@@ -118,6 +207,7 @@ def room_from_polygon(
         door_ids=list(door_ids),
         window_ids=list(window_ids),
         object_ids=list(object_ids),
+        fixture_ids=list(fixture_ids),
         physical_room_id=physical_room_id,
         parent_room_id=parent_room_id,
         dimensions=DimensionsDto(
@@ -185,5 +275,7 @@ def recompute_neighbors(rooms: Sequence[RoomDto]) -> list[RoomDto]:
 @dataclass
 class MutableView:
     rooms: dict[str, RoomDto] = field(default_factory=dict)
+    objects: dict[str, ObjectDto] = field(default_factory=dict)
+    fixtures: dict[str, FixtureDto] = field(default_factory=dict)
     dividers: dict[str, VirtualDividerDto] = field(default_factory=dict)
     names: dict[str, str] = field(default_factory=dict)

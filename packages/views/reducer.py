@@ -7,8 +7,10 @@ from typing import Any
 
 from shapely.geometry import Point
 
-from packages.contracts.dto.layout import LayoutDto, ObjectDto, RoomDto, TextDto
+from packages.contracts.dto.common import PointDto
+from packages.contracts.dto.layout import FixtureDto, LayoutDto, ObjectDto, RoomDto, TextDto
 from packages.contracts.enums import FeedbackAction
+from packages.views.convert_entities import CONVERSION_MAP, convert_entities
 from packages.views.delete import delete_room
 from packages.views.merge import merge_rooms
 from packages.views.models import (
@@ -26,7 +28,17 @@ from packages.views.split import split_room
 
 def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
     physical_rooms = [room.model_copy(deep=True) for room in physical_layout.physical_rooms]
-    view = MutableView(rooms={room.id: room.model_copy(deep=True) for room in physical_rooms})
+    view = MutableView(
+        rooms={room.id: room.model_copy(deep=True) for room in physical_rooms},
+        objects={
+            obj.id: obj.model_copy(deep=True)
+            for obj in (*physical_layout.objects, *physical_layout.unassigned_objects)
+        },
+        fixtures={
+            fix.id: fix.model_copy(deep=True)
+            for fix in (*physical_layout.fixtures, *physical_layout.unassigned_fixtures)
+        },
+    )
     parsed = [coerce_event(item) for item in events]
     layout_rev = 0
     for event in parsed:
@@ -68,12 +80,15 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
                     dumped["name"] = cleaned
                     view.rooms[room_id] = RoomDto.model_validate(dumped)
                     view.names[room_id] = cleaned
+        elif action in CONVERSION_MAP:
+            convert_entities(view, action, event.target_ids, dict(event.payload))
         elif action in {FeedbackAction.ACCEPT.value, FeedbackAction.MARK_ENTITY.value}:
             continue
 
     rooms = recompute_neighbors(list(view.rooms.values()))
     rooms = _apply_names(rooms, view.names)
-    objects, unassigned = _reassign_objects(physical_layout, rooms)
+    objects, unassigned = _reassign_objects(list(view.objects.values()), rooms)
+    fixtures, unassigned_fixtures = _reassign_fixtures(list(view.fixtures.values()), rooms)
     texts = _reassign_texts(physical_layout, rooms)
     dumped = physical_layout.model_dump()
     dumped["physical_rooms"] = [room.model_dump() for room in physical_rooms]
@@ -81,6 +96,8 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
     dumped["virtual_dividers"] = [d.model_dump() for d in view.dividers.values()]
     dumped["objects"] = [o.model_dump() for o in objects]
     dumped["unassigned_objects"] = [o.model_dump() for o in unassigned]
+    dumped["fixtures"] = [f.model_dump() for f in fixtures]
+    dumped["unassigned_fixtures"] = [f.model_dump() for f in unassigned_fixtures]
     dumped["texts"] = [t.model_dump() for t in texts]
     dumped["meta"]["layout_rev"] = layout_rev
     return LayoutDto.model_validate(dumped)
@@ -100,28 +117,40 @@ def _apply_names(rooms: list[RoomDto], names: dict[str, str]) -> list[RoomDto]:
     return out
 
 
-def _containing_room_id(rooms: list[RoomDto], x: float, y: float) -> str | None:
-    point = Point(x, y)
-    for room in rooms:
-        geom = polygon_from_room(room)
-        if geom.contains(point) or geom.buffer(OBJECT_TOLERANCE_M).contains(point):
-            return room.id
+def _probe_points(x: float, y: float, strokes: Sequence[Sequence[PointDto]] = ()) -> list[Point]:
+    pts = [Point(x, y)]
+    for stroke in strokes:
+        if not stroke:
+            continue
+        mid = stroke[len(stroke) // 2]
+        pts.append(Point(mid.x, mid.y))
+        pts.append(Point(stroke[0].x, stroke[0].y))
+    return pts
+
+
+def _containing_room_id(
+    rooms: list[RoomDto],
+    x: float,
+    y: float,
+    strokes: Sequence[Sequence[PointDto]] = (),
+) -> str | None:
+    polys = [(room.id, polygon_from_room(room)) for room in rooms]
+    for pt in _probe_points(x, y, strokes):
+        for room_id, geom in polys:
+            if geom.contains(pt) or geom.buffer(OBJECT_TOLERANCE_M).contains(pt):
+                return room_id
     return None
 
 
 def _reassign_objects(
-    physical_layout: LayoutDto,
+    combined: list[ObjectDto],
     rooms: list[RoomDto],
 ) -> tuple[list[ObjectDto], list[ObjectDto]]:
-    combined = [
-        *[o.model_copy(deep=True) for o in physical_layout.objects],
-        *[o.model_copy(deep=True) for o in physical_layout.unassigned_objects],
-    ]
     assigned: list[ObjectDto] = []
     unassigned: list[ObjectDto] = []
     room_objects: dict[str, list[str]] = {room.id: [] for room in rooms}
     for obj in combined:
-        room_id = _containing_room_id(rooms, obj.center.x, obj.center.y)
+        room_id = _containing_room_id(rooms, obj.center.x, obj.center.y, obj.strokes)
         dumped = obj.model_dump()
         dumped["room_id"] = room_id
         updated = ObjectDto.model_validate(dumped)
@@ -134,6 +163,32 @@ def _reassign_objects(
     for room in rooms:
         dumped = room.model_dump()
         dumped["object_ids"] = room_objects.get(room.id, [])
+        relocated.append(RoomDto.model_validate(dumped))
+    rooms[:] = relocated
+    return assigned, unassigned
+
+
+def _reassign_fixtures(
+    combined: list[FixtureDto],
+    rooms: list[RoomDto],
+) -> tuple[list[FixtureDto], list[FixtureDto]]:
+    assigned: list[FixtureDto] = []
+    unassigned: list[FixtureDto] = []
+    room_fixtures: dict[str, list[str]] = {room.id: [] for room in rooms}
+    for fix in combined:
+        room_id = _containing_room_id(rooms, fix.midpoint.x, fix.midpoint.y, fix.strokes)
+        dumped = fix.model_dump()
+        dumped["room_id"] = room_id
+        updated = FixtureDto.model_validate(dumped)
+        if room_id is None:
+            unassigned.append(updated)
+        else:
+            assigned.append(updated)
+            room_fixtures[room_id].append(updated.id)
+    relocated: list[RoomDto] = []
+    for room in rooms:
+        dumped = room.model_dump()
+        dumped["fixture_ids"] = room_fixtures.get(room.id, [])
         relocated.append(RoomDto.model_validate(dumped))
     rooms[:] = relocated
     return assigned, unassigned

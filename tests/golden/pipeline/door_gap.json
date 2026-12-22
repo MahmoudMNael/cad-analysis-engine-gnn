@@ -126,6 +126,7 @@
         ]
       }
     ],
+    "fixtures": [],
     "lights": [],
     "meta": {
       "configuration_hash": "657b4f3c5e7156fed7c5d0ab191f92dd76275b07c94fd007a58219a827245d2e",
@@ -201,6 +202,7 @@
         "door_ids": [
           "b3d8617d877052d68e16f5738e46d0532ef94a2fc0c6097dca51f3cc00396b79"
         ],
+        "fixture_ids": [],
         "id": "afd0709302c1b05a3fd9addba13678888bdf2103ede17d76550296cd1287ef65",
         "kind": "indoor",
         "name": null,
@@ -262,6 +264,7 @@
         "door_ids": [
           "b3d8617d877052d68e16f5738e46d0532ef94a2fc0c6097dca51f3cc00396b79"
         ],
+        "fixture_ids": [],
         "id": "afd0709302c1b05a3fd9addba13678888bdf2103ede17d76550296cd1287ef65",
         "kind": "indoor",
         "name": null,
@@ -275,6 +278,7 @@
       }
     ],
     "texts": [],
+    "unassigned_fixtures": [],
     "unassigned_objects": [],
     "unit": "m",
     "virtual_dividers": [],
