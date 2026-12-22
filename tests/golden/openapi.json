@@ -669,6 +669,7 @@
           "connect_nodes",
           "mark_entity",
           "rename_room",
+          "create_room",
           "room_to_object",
           "object_to_room",
           "object_to_fixture",

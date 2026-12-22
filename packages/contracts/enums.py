@@ -113,6 +113,7 @@ class FeedbackAction(StrEnum):
     CONNECT_NODES = "connect_nodes"
     MARK_ENTITY = "mark_entity"
     RENAME_ROOM = "rename_room"
+    CREATE_ROOM = "create_room"
     ROOM_TO_OBJECT = "room_to_object"
     OBJECT_TO_ROOM = "object_to_room"
     OBJECT_TO_FIXTURE = "object_to_fixture"

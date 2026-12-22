@@ -138,12 +138,8 @@ def test_feedback_event_revision_derived_layout_and_compile(client: TestClient, 
             "expected_layout_rev": 2,
         },
     )
-    assert divided.status_code == 200, divided.text
-    split_layout = client.get(f"/api/v1/jobs/{job_id}/layout").json()["data"]
-    assert len(split_layout["physical_rooms"]) == len(physical)
-    assert len(split_layout["rooms"]) == 2
-    assert split_layout["virtual_dividers"]
-    assert split_layout["meta"]["layout_rev"] == 3
+    assert divided.status_code == 400, divided.text
+    assert divided.json()["error"]["code"] == "INVALID_FEEDBACK_ACTION"
 
     accepted = client.post(f"/api/v1/jobs/{job_id}/accept")
     assert accepted.status_code == 200, accepted.text
@@ -157,11 +153,9 @@ def test_feedback_event_revision_derived_layout_and_compile(client: TestClient, 
             output_dir=tmp_path / "lake",
         )
     assert lake.face_cls
-    assert lake.link_pred
     assert (tmp_path / "lake" / "face_cls.parquet").is_file()
-    assert (tmp_path / "lake" / "link_pred.parquet").is_file()
     job = client.get(f"/api/v1/jobs/{job_id}")
-    assert job.json()["data"]["layout_rev"] >= 4
+    assert job.json()["data"]["layout_rev"] >= 3
 
 
 def test_reset_job_clears_feedback_and_restores_physical_layout(client: TestClient, tmp_path: Path):
@@ -182,24 +176,21 @@ def test_reset_job_clears_feedback_and_restores_physical_layout(client: TestClie
     original_rooms = [room["id"] for room in original.json()["data"]["rooms"]]
     assert original.json()["data"]["meta"]["layout_rev"] == 0
 
-    divided = client.post(
-        f"/api/v1/jobs/{job_id}/dividers",
-        json={"start_x": 2.5, "start_y": -1.0, "end_x": 2.5, "end_y": 5.0, "expected_layout_rev": 0},
-    )
-    assert divided.status_code == 200, divided.text
-    split_rooms = [room["id"] for room in client.get(f"/api/v1/jobs/{job_id}/layout").json()["data"]["rooms"]]
-    assert len(split_rooms) >= 2
-    merged = client.post(
+    created_room = client.post(
         f"/api/v1/jobs/{job_id}/events",
         json={
-            "action": "merge_rooms",
-            "target_ids": split_rooms,
-            "expected_layout_rev": 1,
+            "action": "create_room",
+            "target_ids": [],
+            "payload": {
+                "boundary": [{"x": 6, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 3}, {"x": 6, "y": 3}],
+                "name": "Extra",
+            },
+            "expected_layout_rev": 0,
         },
     )
-    assert merged.status_code == 200, merged.text
+    assert created_room.status_code == 200, created_room.text
     dirty = client.get(f"/api/v1/jobs/{job_id}/layout").json()["data"]
-    assert dirty["meta"]["layout_rev"] == 2
+    assert dirty["meta"]["layout_rev"] == 1
     assert [room["id"] for room in dirty["rooms"]] != original_rooms
 
     reset = client.post(f"/api/v1/jobs/{job_id}/reset")

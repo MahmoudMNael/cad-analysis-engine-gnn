@@ -11,6 +11,11 @@ from packages.contracts.dto.common import PointDto
 from packages.contracts.dto.layout import FixtureDto, LayoutDto, ObjectDto, RoomDto, TextDto
 from packages.contracts.enums import FeedbackAction
 from packages.views.convert_entities import CONVERSION_MAP, convert_entities
+from packages.views.create_room import (
+    close_rooms_from_dividers,
+    create_room_from_boundary,
+    parse_boundary_points,
+)
 from packages.views.delete import delete_room
 from packages.views.merge import merge_rooms
 from packages.views.models import (
@@ -60,6 +65,7 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
         elif action == FeedbackAction.MERGE_ROOMS.value:
             merge_rooms(view, event.target_ids)
         elif action == FeedbackAction.SPLIT.value:
+            # Legacy replay support only; new SPLIT submissions are disabled in validate.py.
             pair = payload_point_pair(event.payload)
             if pair is not None:
                 split_room(view, pair[0], pair[1], event.target_ids or None)
@@ -68,6 +74,15 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
             if pair is not None:
                 divider = make_divider(pair[0], pair[1])
                 view.dividers[divider.id] = divider
+                close_rooms_from_dividers(view, physical_layout, divider)
+        elif action == FeedbackAction.CREATE_ROOM.value:
+            pts = parse_boundary_points(dict(event.payload))
+            create_room_from_boundary(
+                view,
+                pts,
+                name=event.payload.get("name"),
+                kind=str(event.payload.get("kind") or "indoor"),
+            )
         elif action == FeedbackAction.RENAME_ROOM.value:
             name = event.payload.get("name")
             if isinstance(name, str) and name.strip():

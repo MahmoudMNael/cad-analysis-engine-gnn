@@ -104,15 +104,25 @@ def prepare_feedback(
         merge_rooms(probe, resolved)
         return PreparedFeedback(action, resolved, payload, actor)
     if action == FeedbackAction.SPLIT:
-        pair = payload_point_pair(payload)
-        if pair is None:
-            raise InvalidTargetError("split requires start and end coordinates")
-        split_map = rooms_split_by_line(layout.rooms, pair[0], pair[1], targets or None)
-        if not split_map:
-            raise InvalidTargetError("divider does not partition a room")
-        payload["start_x"], payload["start_y"] = pair[0]
-        payload["end_x"], payload["end_y"] = pair[1]
-        return PreparedFeedback(action, list(split_map.keys()), payload, actor)
+        raise InvalidFeedbackActionError("split tool is disabled")
+    if action == FeedbackAction.CREATE_ROOM:
+        from shapely.geometry import Polygon
+        from shapely.validation import make_valid
+        from packages.views.create_room import parse_boundary_points
+
+        pts = parse_boundary_points(payload)
+        ring = list(pts)
+        if ring[0] != ring[-1]:
+            ring.append(ring[0])
+        poly = make_valid(Polygon(ring))
+        area = float(poly.area) if not poly.is_empty else 0.0
+        if area <= 1e-6:
+            raise InvalidTargetError("create_room boundary must form a positive-area polygon")
+        payload["boundary"] = [{"x": x, "y": y} for x, y in pts]
+        if "name" in payload and isinstance(payload["name"], str):
+            payload["name"] = payload["name"].strip()
+        payload.setdefault("kind", "indoor")
+        return PreparedFeedback(action, targets, payload, actor)
     if action == FeedbackAction.DRAW_WALL:
         pair = payload_point_pair(payload)
         if pair is None:

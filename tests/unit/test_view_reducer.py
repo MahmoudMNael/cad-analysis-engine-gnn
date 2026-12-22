@@ -367,3 +367,63 @@ def test_stroke_midpoint_fallback_assigns_object_when_center_misses():
     assert derived.objects[0].room_id == "r1"
     assert derived.rooms[0].object_ids == ["span1"]
 
+
+def test_draw_wall_closes_open_room_and_captures_objects():
+    from packages.contracts.dto.layout import WallDto
+
+    walls = [
+        WallDto(id="w1", start=PointDto(x=0, y=0), end=PointDto(x=4, y=0)),
+        WallDto(id="w2", start=PointDto(x=4, y=0), end=PointDto(x=4, y=3)),
+        WallDto(id="w3", start=PointDto(x=4, y=3), end=PointDto(x=0, y=3)),
+    ]
+    inner_obj = _sample_object("obj_in", 1.5, 1.0, 2.5, 2.0)
+    base = _layout().model_copy(update={"walls": walls, "unassigned_objects": [inner_obj]})
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.DRAW_WALL,
+                target_ids=[],
+                payload={"start_x": 0.0, "start_y": 3.0, "end_x": 0.0, "end_y": 0.0},
+                sequence=1,
+            )
+        ],
+    )
+    assert len(derived.rooms) == 1
+    assert abs(derived.rooms[0].area_m2 - 12.0) < 1e-6
+    assert derived.rooms[0].physical_room_id is None
+    assert len(derived.objects) == 1
+    assert derived.objects[0].room_id == derived.rooms[0].id
+    assert derived.unassigned_objects == []
+
+
+def test_create_room_captures_enclosed_objects_and_fixtures():
+    from packages.contracts.dto.layout import FixtureDto
+
+    inner_obj = _sample_object("obj1", 1.0, 1.0, 2.0, 2.0)
+    inner_fix = FixtureDto(id="fix1", midpoint=PointDto(x=3.0, y=2.0))
+    base = _layout().model_copy(
+        update={"unassigned_objects": [inner_obj], "unassigned_fixtures": [inner_fix]}
+    )
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.CREATE_ROOM,
+                target_ids=[],
+                payload={
+                    "boundary": [{"x": 0, "y": 0}, {"x": 5, "y": 0}, {"x": 5, "y": 4}, {"x": 0, "y": 4}],
+                    "name": "Open Plan Lounge",
+                },
+                sequence=1,
+            )
+        ],
+    )
+    assert len(derived.rooms) == 1
+    room = derived.rooms[0]
+    assert room.name == "Open Plan Lounge"
+    assert abs(room.area_m2 - 20.0) < 1e-6
+    assert room.object_ids == ["obj1"]
+    assert room.fixture_ids == ["fix1"]
+
+
