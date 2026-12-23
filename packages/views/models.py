@@ -10,6 +10,7 @@ from shapely.validation import make_valid
 
 from packages.common.geometry import bbox_tuple, canonicalize_polygon_coords, canonicalize_unordered_pair
 from packages.common.hashing import stable_hash
+from packages.common.spatial_index import SpatialIndex, expand_bounds
 from packages.contracts.dto.common import BBoxDto, PointDto
 from packages.contracts.dto.layout import (
     DimensionsDto,
@@ -256,12 +257,18 @@ def payload_point_pair(payload: Mapping[str, Any]) -> tuple[tuple[float, float],
 
 
 def recompute_neighbors(rooms: Sequence[RoomDto]) -> list[RoomDto]:
-    polys = [polygon_from_room(room) for room in rooms]
+    boundaries = [polygon_from_room(room).boundary for room in rooms]
+    buffered = [boundary.buffer(1e-4) for boundary in boundaries]
+    index = SpatialIndex.build([(room.id, boundary) for room, boundary in zip(rooms, boundaries)])
+    by_index = {room.id: j for j, room in enumerate(rooms)}
     neighbor_map: dict[str, list[str]] = {room.id: [] for room in rooms}
     for i, a in enumerate(rooms):
-        for j in range(i + 1, len(rooms)):
-            b = rooms[j]
-            if polys[i].boundary.intersects(polys[j].boundary.buffer(1e-4)):
+        for hit_id in index.query(expand_bounds(boundaries[i], 1e-4)):
+            j = by_index[hit_id]
+            if j <= i:
+                continue
+            if boundaries[i].intersects(buffered[j]):
+                b = rooms[j]
                 neighbor_map[a.id].append(b.id)
                 neighbor_map[b.id].append(a.id)
     updated: list[RoomDto] = []

@@ -66,6 +66,19 @@ def test_initial_view_copies_physical_rooms():
     assert derived.meta.layout_rev == 0
 
 
+def test_shared_edge_rooms_are_neighbors_disjoint_are_not():
+    layout = _layout(
+        _room("r1", 0, 0, 5, 4),
+        _room("r2", 5, 0, 10, 4),
+        _room("r3", 20, 0, 25, 4),
+    )
+    derived = reduce_view(layout, ())
+    by_id = {room.id: room for room in derived.rooms}
+    assert by_id["r1"].neighbor_ids == ["r2"]
+    assert by_id["r2"].neighbor_ids == ["r1"]
+    assert by_id["r3"].neighbor_ids == []
+
+
 def test_delete_room_removes_derived_only():
     layout = _layout(_room("r1", 0, 0, 5, 4), _room("r2", 5, 0, 10, 4))
     derived = reduce_view(layout, [_event(FeedbackAction.DELETE_ROOM, target_ids=["r1"])])

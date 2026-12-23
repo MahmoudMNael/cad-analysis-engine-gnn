@@ -400,7 +400,6 @@ def run_pipeline(
         count_in=len(physical_layout.physical_rooms),
     ) as stage:
         layout = reduce_view(physical_layout, ())
-        LayoutDto.model_validate(layout.model_dump())
         stage.count_out = len(layout.rooms)
 
     with context.track_stage(

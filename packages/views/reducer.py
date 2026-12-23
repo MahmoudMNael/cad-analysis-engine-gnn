@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
+from shapely.geometry.base import BaseGeometry
 
+from packages.common.spatial_index import SpatialIndex, expand_bounds
 from packages.contracts.dto.common import PointDto
 from packages.contracts.dto.layout import FixtureDto, LayoutDto, ObjectDto, RoomDto, TextDto
 from packages.contracts.enums import FeedbackAction
@@ -143,16 +145,30 @@ def _probe_points(x: float, y: float, strokes: Sequence[Sequence[PointDto]] = ()
     return pts
 
 
-def _containing_room_id(
+def _room_assignment_index(
     rooms: list[RoomDto],
+) -> tuple[list[str], dict[str, tuple[Polygon, BaseGeometry]], SpatialIndex]:
+    ids = [room.id for room in rooms]
+    geoms = [polygon_from_room(room) for room in rooms]
+    by_id = {room_id: (geom, geom.buffer(OBJECT_TOLERANCE_M)) for room_id, geom in zip(ids, geoms)}
+    return ids, by_id, SpatialIndex.build(list(zip(ids, geoms)))
+
+
+def _containing_room_id(
+    room_ids: Sequence[str],
+    by_id: dict[str, tuple[Polygon, BaseGeometry]],
+    index: SpatialIndex,
     x: float,
     y: float,
     strokes: Sequence[Sequence[PointDto]] = (),
 ) -> str | None:
-    polys = [(room.id, polygon_from_room(room)) for room in rooms]
     for pt in _probe_points(x, y, strokes):
-        for room_id, geom in polys:
-            if geom.contains(pt) or geom.buffer(OBJECT_TOLERANCE_M).contains(pt):
+        hits = set(index.query(expand_bounds(pt, OBJECT_TOLERANCE_M)))
+        for room_id in room_ids:
+            if room_id not in hits:
+                continue
+            geom, buffered = by_id[room_id]
+            if geom.contains(pt) or buffered.contains(pt):
                 return room_id
     return None
 
@@ -164,8 +180,9 @@ def _reassign_objects(
     assigned: list[ObjectDto] = []
     unassigned: list[ObjectDto] = []
     room_objects: dict[str, list[str]] = {room.id: [] for room in rooms}
+    room_ids, by_id, index = _room_assignment_index(rooms)
     for obj in combined:
-        room_id = _containing_room_id(rooms, obj.center.x, obj.center.y, obj.strokes)
+        room_id = _containing_room_id(room_ids, by_id, index, obj.center.x, obj.center.y, obj.strokes)
         dumped = obj.model_dump()
         dumped["room_id"] = room_id
         updated = ObjectDto.model_validate(dumped)
@@ -190,8 +207,11 @@ def _reassign_fixtures(
     assigned: list[FixtureDto] = []
     unassigned: list[FixtureDto] = []
     room_fixtures: dict[str, list[str]] = {room.id: [] for room in rooms}
+    room_ids, by_id, index = _room_assignment_index(rooms)
     for fix in combined:
-        room_id = _containing_room_id(rooms, fix.midpoint.x, fix.midpoint.y, fix.strokes)
+        room_id = _containing_room_id(
+            room_ids, by_id, index, fix.midpoint.x, fix.midpoint.y, fix.strokes
+        )
         dumped = fix.model_dump()
         dumped["room_id"] = room_id
         updated = FixtureDto.model_validate(dumped)
@@ -211,8 +231,11 @@ def _reassign_fixtures(
 
 def _reassign_texts(physical_layout: LayoutDto, rooms: list[RoomDto]) -> list[TextDto]:
     out: list[TextDto] = []
+    room_ids, by_id, index = _room_assignment_index(rooms)
     for text in physical_layout.texts:
         dumped = text.model_dump()
-        dumped["room_id"] = _containing_room_id(rooms, text.position.x, text.position.y)
+        dumped["room_id"] = _containing_room_id(
+            room_ids, by_id, index, text.position.x, text.position.y
+        )
         out.append(TextDto.model_validate(dumped))
     return out
