@@ -15,6 +15,12 @@ from packages.ingest.models import Primitive
 from packages.models_nn.common import EntityScore
 
 _BLOCK_CLUSTER_GAP_M = 0.20
+_LOOSE_CLUSTER_GAP_M = 0.08
+_NON_OBJECT_CLASSES = {
+    EntityClass.TEXT.value,
+    EntityClass.DIM.value,
+    EntityClass.HATCH.value,
+}
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,7 @@ class PlacedObject:
     confidence: float
     strokes: tuple[tuple[tuple[float, float], ...], ...] = ()
     primitive_ids: tuple[str, ...] = ()
+    room_ids: tuple[str, ...] = ()
 
 
 def assemble_objects(
@@ -38,7 +45,8 @@ def assemble_objects(
     rooms: tuple[PhysicalRoom, ...],
     settings: Settings,
 ) -> tuple[tuple[PlacedObject, ...], tuple[PlacedObject, ...], tuple[PhysicalRoom, ...]]:
-    furniture: list[Primitive] = []
+    furniture_ids: set[str] = set()
+    furniture_insert_ids: set[str] = set()
     for prim in primitives:
         score = scores.get(prim.id)
         is_furniture = False
@@ -53,7 +61,21 @@ def assemble_objects(
         }):
             is_furniture = True
         if is_furniture:
+            furniture_ids.add(prim.id)
+            iid = prim.attributes.get("insert_id")
+            if iid:
+                furniture_insert_ids.add(str(iid))
+
+    furniture: list[Primitive] = []
+    for prim in primitives:
+        if prim.id in furniture_ids:
             furniture.append(prim)
+            continue
+        iid = prim.attributes.get("insert_id")
+        if iid and str(iid) in furniture_insert_ids:
+            score = scores.get(prim.id)
+            if score is None or score.predicted_class not in _NON_OBJECT_CLASSES:
+                furniture.append(prim)
 
     assigned: list[PlacedObject] = []
     unassigned: list[PlacedObject] = []
@@ -68,17 +90,18 @@ def assemble_objects(
             mid = stroke[len(stroke) // 2]
             probes.append(Point(mid[0], mid[1]))
             probes.append(Point(stroke[0][0], stroke[0][1]))
-        room_id = None
+        matched_ids: list[str] = []
+        seen_rooms: set[str] = set()
         for probe in probes:
             hits = set(room_index.query(expand_bounds(probe, tol)))
             for room in rooms:
-                if room.id not in hits:
+                if room.id not in hits or room.id in seen_rooms:
                     continue
                 if room.geometry.buffer(tol).contains(probe):
-                    room_id = room.id
-                    break
-            if room_id is not None:
-                break
+                    seen_rooms.add(room.id)
+                    matched_ids.append(room.id)
+        room_ids = tuple(matched_ids)
+        room_id = room_ids[0] if room_ids else None
         obj = PlacedObject(
             id=obj.id,
             kind=obj.kind,
@@ -91,16 +114,17 @@ def assemble_objects(
             confidence=obj.confidence,
             strokes=obj.strokes,
             primitive_ids=obj.primitive_ids,
+            room_ids=room_ids,
         )
-        if room_id:
+        if room_ids:
             assigned.append(obj)
         else:
             unassigned.append(obj)
     rooms_updated = []
     by_room: dict[str, list[str]] = {}
     for obj in assigned:
-        if obj.room_id:
-            by_room.setdefault(obj.room_id, []).append(obj.id)
+        for rid in obj.room_ids:
+            by_room.setdefault(rid, []).append(obj.id)
     for room in rooms:
         rooms_updated.append(
             PhysicalRoom(
@@ -127,14 +151,22 @@ def _cluster_furniture(primitives: list[Primitive]) -> list[list[Primitive]]:
     if not primitives:
         return []
     groups: list[list[Primitive]] = []
+    by_insert: dict[str, list[Primitive]] = defaultdict(list)
     by_block: dict[str, list[Primitive]] = defaultdict(list)
+    loose: list[Primitive] = []
     for prim in primitives:
-        if prim.block_name:
+        iid = prim.attributes.get("insert_id")
+        if iid:
+            by_insert[str(iid)].append(prim)
+        elif prim.block_name:
             by_block[prim.block_name].append(prim)
         else:
-            groups.append([prim])
+            loose.append(prim)
+    groups.extend(by_insert.values())
     for members in by_block.values():
         groups.extend(_cluster_nearby(members, _BLOCK_CLUSTER_GAP_M))
+    if loose:
+        groups.extend(_cluster_nearby(loose, _LOOSE_CLUSTER_GAP_M))
     return groups
 
 

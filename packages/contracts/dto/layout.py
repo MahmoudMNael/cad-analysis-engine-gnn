@@ -147,6 +147,8 @@ class ObjectDto(ApiModel):
     layer: str | None = None
     block_name: str | None = None
     room_id: str | None = None
+    room_ids: list[str] = Field(default_factory=list)
+    source_entity_ids: list[str] = Field(default_factory=list)
     confidence: float = 1.0
 
     @field_validator("id")
@@ -168,6 +170,7 @@ class FixtureDto(ApiModel):
     layer: str | None = None
     block_name: str | None = None
     room_id: str | None = None
+    room_ids: list[str] = Field(default_factory=list)
     confidence: float = 1.0
 
     @field_validator("id")

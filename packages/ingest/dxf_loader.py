@@ -17,7 +17,7 @@ from packages.common.errors import CadParseError, ConversionError, UnsupportedFo
 from packages.common.geometry import finite_geometry, scale_geometry
 from packages.contracts.dto.common import WarningDto
 from packages.contracts.enums import CadFormat, PrimitiveKind, WarningCode, WarningSeverity
-from packages.ingest.blocks import flatten_insert
+from packages.ingest.blocks import flatten_insert_with_id
 from packages.ingest.models import BBox, Document, Primitive, bbox_from_geom, primitive_from_parts
 from packages.ingest.normalization import normalize_geometry
 from packages.ingest.units import resolve_units
@@ -100,16 +100,19 @@ def _handle(entity: DXFEntity) -> str | None:
     return str(value) if value is not None else None
 
 
-def _flatten_points(entity: DXFEntity) -> list[tuple[float, float]]:
+def _flatten_points(entity: DXFEntity, sagitta: float = 0.01) -> list[tuple[float, float]]:
     if hasattr(entity, "flattening"):
         try:
-            return [(float(p.x), float(p.y)) for p in entity.flattening(0.01)]
+            return [(float(p.x), float(p.y)) for p in entity.flattening(sagitta)]
         except Exception:
             pass
     return []
 
 
-def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[str, Any]]:
+def geometry_from_entity(
+    entity: DXFEntity,
+    sagitta: float = 0.01,
+) -> tuple[BaseGeometry | None, dict[str, Any]]:
     dxftype = entity.dxftype()
     attrs: dict[str, Any] = {}
     try:
@@ -120,7 +123,7 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
             if getattr(entity, "has_arc", False):
                 from ezdxf import path as ezdxf_path
 
-                points = [(float(p.x), float(p.y)) for p in ezdxf_path.make_path(entity).flattening(0.01)]
+                points = [(float(p.x), float(p.y)) for p in ezdxf_path.make_path(entity).flattening(sagitta)]
             else:
                 points = [(float(p[0]), float(p[1])) for p in entity.get_points("xy")]
             if len(points) < 2:
@@ -130,7 +133,13 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
             attrs["closed"] = bool(entity.closed)
             return LineString(points), attrs
         if dxftype == "POLYLINE":
-            points = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in entity.vertices]
+            has_bulge = any(abs(float(getattr(v.dxf, "bulge", 0.0) or 0.0)) > 1e-9 for v in entity.vertices)
+            if has_bulge:
+                from ezdxf import path as ezdxf_path
+
+                points = [(float(p.x), float(p.y)) for p in ezdxf_path.make_path(entity).flattening(sagitta)]
+            else:
+                points = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in entity.vertices]
             if len(points) < 2:
                 return None, attrs
             if entity.is_closed and points[0] != points[-1]:
@@ -147,7 +156,7 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
                     "end_angle": float(entity.dxf.end_angle),
                 }
             )
-            pts = _flatten_points(entity)
+            pts = _flatten_points(entity, sagitta)
             if len(pts) >= 2:
                 return LineString(pts), attrs
             return None, attrs
@@ -155,7 +164,7 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
             center = entity.dxf.center
             radius = float(entity.dxf.radius)
             attrs.update({"center": (float(center.x), float(center.y)), "radius": radius, "closed": True})
-            pts = _flatten_points(entity)
+            pts = _flatten_points(entity, sagitta)
             if len(pts) >= 3:
                 if pts[0] != pts[-1]:
                     pts.append(pts[0])
@@ -167,6 +176,14 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
                 verts = []
                 if hasattr(path, "vertices"):
                     verts = [(float(v[0]), float(v[1])) for v in path.vertices]
+                else:
+                    try:
+                        from ezdxf import path as ezdxf_path
+
+                        hp = ezdxf_path.from_hatch_boundary_path(path)
+                        verts = [(float(p.x), float(p.y)) for p in hp.flattening(sagitta)]
+                    except Exception:
+                        verts = []
                 if len(verts) >= 3:
                     if verts[0] != verts[-1]:
                         verts.append(verts[0])
@@ -196,7 +213,7 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
             x, y = float(insert.x), float(insert.y)
             return Point(x, y).buffer(max(height, 0.01)).envelope, attrs
         if dxftype in {"SPLINE", "ELLIPSE"}:
-            pts = _flatten_points(entity)
+            pts = _flatten_points(entity, sagitta)
             if len(pts) >= 2:
                 return LineString(pts), attrs
             return None, attrs
@@ -211,18 +228,22 @@ def geometry_from_entity(entity: DXFEntity) -> tuple[BaseGeometry | None, dict[s
     return None, attrs
 
 
-def iter_modelspace_entities(doc: Any) -> list[tuple[DXFEntity, str | None]]:
+def iter_modelspace_entities(doc: Any) -> list[tuple[DXFEntity, str | None, str | None]]:
     msp = doc.modelspace()
-    out: list[tuple[DXFEntity, str | None]] = []
+    out: list[tuple[DXFEntity, str | None, str | None]] = []
+    counter = [0]
     for entity in msp:
         if entity.dxftype() == "INSERT":
-            flattened = list(flatten_insert(entity))
+            flattened = list(flatten_insert_with_id(entity, counter=counter))
             if flattened:
                 out.extend(flattened)
             else:
-                out.append((entity, str(entity.dxf.name)))
+                bname = str(entity.dxf.name)
+                iid = f"{bname}#{counter[0]}"
+                counter[0] += 1
+                out.append((entity, bname, iid))
         else:
-            out.append((entity, None))
+            out.append((entity, None, None))
     return out
 
 
@@ -247,14 +268,17 @@ def build_document(
         cad_insunits=insunits,
         settings=settings,
     )
+    sagitta = max(0.005 / max(resolution.scale_factor, 1e-9), 1e-6)
     extracted: list[Primitive] = []
-    for entity, block_name in iter_modelspace_entities(doc):
+    for entity, block_name, insert_id in iter_modelspace_entities(doc):
         dxftype = entity.dxftype()
         if dxftype in {"VIEWPORT", "XLINE", "RAY", "IMAGE", "UNDERLAY", "OLE2FRAME"}:
             continue
-        geom, attrs = geometry_from_entity(entity)
+        geom, attrs = geometry_from_entity(entity, sagitta=sagitta)
         if geom is None or geom.is_empty:
             continue
+        if insert_id:
+            attrs["insert_id"] = insert_id
         geom = scale_geometry(geom, resolution.scale_factor)
         geom = normalize_geometry(geom, settings.coord_precision)
         if geom is None or geom.is_empty or not finite_geometry(geom):

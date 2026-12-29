@@ -79,7 +79,11 @@
     <button id="tool-select" class="secondary" data-tool="select">Select</button>
     <button id="tool-wall" class="secondary" data-tool="draw_wall">Close room (wall)</button>
     <button id="tool-trace" class="secondary" data-tool="trace_room">Trace room</button>
+    <button id="tool-edit-obj" class="secondary" data-tool="edit_object">Complete object</button>
     <button id="tool-face" class="secondary" data-tool="restore">Restore face</button>
+    <span class="sep"></span>
+    <button id="complete-obj" class="accent-obj" disabled>Complete</button>
+    <button id="create-obj" class="accent-obj" disabled>Create obj</button>
     <span class="sep"></span>
     <button id="conv-room" class="secondary" disabled>→ Room</button>
     <button id="conv-object" class="accent-obj" disabled>→ Object</button>
@@ -154,11 +158,16 @@
     let tool = "pan";
     // Each selection item: { kind: "room" | "object" | "fixture", id: string }
     let selected = [];
+    let selectedEntities = [];
+    let claimedEntityIds = new Set();
+    let wallEntityIds = new Set();
+    let boxDrag = null;
     let pendingLine = null;
     let tracePts = [];
     let cursorWorld = null;
     let snapPoint = null;
     let snapVertices = [];
+    let snapSegments = [];
     let pollTimer = null;
 
     function apiBase() { return document.getElementById("api").value.replace(/\/$/, ""); }
@@ -196,8 +205,18 @@
       if (!data) return [];
       return [...(data.fixtures || []), ...(data.unassigned_fixtures || [])];
     }
+    function roomIdsOf(item) {
+      if (Array.isArray(item?.room_ids) && item.room_ids.length) return item.room_ids;
+      return item?.room_id ? [item.room_id] : [];
+    }
+    function inRoom(item, rid) {
+      return roomIdsOf(item).includes(rid);
+    }
     function isSelected(kind, id) {
       return selected.some((s) => s.kind === kind && s.id === id);
+    }
+    function isEntitySelected(id) {
+      return selectedEntities.includes(id);
     }
     function selectedByKind(kind) {
       return selected.filter((s) => s.kind === kind).map((s) => s.id);
@@ -207,10 +226,14 @@
       pendingLine = null;
       tracePts = [];
       snapPoint = null;
+      boxDrag = null;
+      if (next !== "edit_object") selectedEntities = [];
       document.querySelectorAll(".toolbar [data-tool]").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.tool === next);
       });
       canvas.classList.toggle("cross", next !== "pan");
+      setButtons();
+      renderSelected();
       draw();
     }
     function setButtons() {
@@ -218,9 +241,12 @@
       const rSel = selectedByKind("room");
       const oSel = selectedByKind("object");
       const fSel = selectedByKind("fixture");
-      const onlyKind = (rSel.length > 0) + (oSel.length > 0) + (fSel.length > 0) === 1
+      const eCount = selectedEntities.length;
+      const onlyKind = (rSel.length > 0) + (oSel.length > 0) + (fSel.length > 0) === 1 && eCount === 0
         ? (rSel.length ? "room" : oSel.length ? "object" : "fixture")
         : null;
+      document.getElementById("complete-obj").disabled = !ready || oSel.length < 1 || (oSel.length < 2 && eCount < 1);
+      document.getElementById("create-obj").disabled = !ready || oSel.length > 0 || eCount < 1;
       document.getElementById("conv-room").disabled = !ready || (onlyKind !== "object" && onlyKind !== "fixture");
       document.getElementById("conv-object").disabled = !ready || (onlyKind !== "room" && onlyKind !== "fixture");
       document.getElementById("conv-fixture").disabled = !ready || (onlyKind !== "room" && onlyKind !== "object");
@@ -235,6 +261,7 @@
     }
     function rebuildSnapVertices(data) {
       const pts = [];
+      const segs = [];
       const seen = new Set();
       const add = (x, y) => {
         if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -242,6 +269,11 @@
         if (seen.has(k)) return;
         seen.add(k);
         pts.push({ x, y });
+      };
+      const addSeg = (a, b) => {
+        if (!a || !b) return;
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) return;
+        segs.push({ a, b });
       };
       for (const ent of data?.drawing_entities || []) {
         for (const stroke of ent.strokes || []) {
@@ -253,24 +285,71 @@
           }
         }
       }
-      for (const w of data?.walls || []) { add(w.start.x, w.start.y); add(w.end.x, w.end.y); }
-      for (const v of data?.virtual_dividers || []) { add(v.start.x, v.start.y); add(v.end.x, v.end.y); }
+      for (const w of data?.walls || []) {
+        add(w.start.x, w.start.y); add(w.end.x, w.end.y);
+        addSeg(w.start, w.end);
+      }
+      for (const v of data?.virtual_dividers || []) {
+        add(v.start.x, v.start.y); add(v.end.x, v.end.y);
+        addSeg(v.start, v.end);
+      }
       for (const r of data?.rooms || []) {
-        for (const p of r.boundary || []) add(p.x, p.y);
+        const b = r.boundary || [];
+        for (let i = 0; i < b.length; i++) {
+          add(b[i].x, b[i].y);
+          addSeg(b[i], b[(i + 1) % b.length]);
+        }
       }
       snapVertices = pts;
+      snapSegments = segs;
+      claimedEntityIds = new Set(allObjects(data).flatMap((o) => o.source_entity_ids || []));
+      wallEntityIds = new Set((data?.walls || []).flatMap((w) => w.primitive_ids || []));
     }
     function findSnap(worldPt) {
-      if (!checked("snap-enabled") || !snapVertices.length) return null;
+      if (!checked("snap-enabled")) return null;
       const maxWorld = SNAP_PX / Math.max(view.scale, 1e-6);
       const maxD2 = maxWorld * maxWorld;
       let best = null, bestD2 = maxD2;
+      // Priority 1: vertex snap
       for (const p of snapVertices) {
         const dx = p.x - worldPt.x, dy = p.y - worldPt.y;
         const d2 = dx * dx + dy * dy;
-        if (d2 <= bestD2) { bestD2 = d2; best = p; }
+        if (d2 <= bestD2) { bestD2 = d2; best = { x: p.x, y: p.y, kind: "vertex" }; }
+      }
+      if (best) return best;
+      // Priority 2: segment midpoint snap
+      bestD2 = maxD2;
+      for (const s of snapSegments) {
+        const mx = (s.a.x + s.b.x) * 0.5, my = (s.a.y + s.b.y) * 0.5;
+        const dx = mx - worldPt.x, dy = my - worldPt.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) { bestD2 = d2; best = { x: mx, y: my, kind: "mid" }; }
+      }
+      if (best) return best;
+      // Priority 3: nearest point on wall/room/divider edge
+      bestD2 = maxD2;
+      for (const s of snapSegments) {
+        const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+        const len2 = dx * dx + dy * dy;
+        if (len2 === 0) continue;
+        const t = Math.max(0, Math.min(1, ((worldPt.x - s.a.x) * dx + (worldPt.y - s.a.y) * dy) / len2));
+        const px = s.a.x + t * dx, py = s.a.y + t * dy;
+        const d2 = (px - worldPt.x) ** 2 + (py - worldPt.y) ** 2;
+        if (d2 <= bestD2) { bestD2 = d2; best = { x: px, y: py, kind: "edge" }; }
       }
       return best;
+    }
+    function strokesBBox(strokes) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const st of strokes || []) {
+        for (const p of st) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+      return Number.isFinite(minX) ? { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY } : null;
     }
     function applyLayout(next, keepView = false) {
       layout = next;
@@ -281,6 +360,8 @@
         if (s.kind === "fixture") return allFixtures(layout).some((f) => f.id === s.id);
         return false;
       });
+      const validEnts = new Set((layout.drawing_entities || []).map((e) => e.id));
+      selectedEntities = selectedEntities.filter((id) => validEnts.has(id));
       if (!keepView) fit();
       renderCounts(); renderWarnings(); renderJobMeta(); renderSelected(); draw(); setButtons();
     }
@@ -294,7 +375,7 @@
       ].join("");
     }
     function renderSelected() {
-      if (!selected.length || !layout) { selectedEl.textContent = "none"; return; }
+      if (!layout || (!selected.length && !selectedEntities.length)) { selectedEl.textContent = "none"; return; }
       const lines = selected.map((s) => {
         if (s.kind === "room") {
           const r = roomsOf(layout).find((x) => x.id === s.id);
@@ -303,11 +384,16 @@
         if (s.kind === "object") {
           const o = allObjects(layout).find((x) => x.id === s.id);
           const vCount = (o?.strokes || []).reduce((acc, st) => acc + st.length, 0);
-          return o ? `object: ${o.block_name || o.layer || o.kind}\n  id=${o.id}\n  strokes=${(o.strokes || []).length} verts=${vCount}\n  room=${o.room_id || "unassigned"}` : `object: ${s.id}`;
+          const rLabel = roomIdsOf(o).join(", ") || "unassigned";
+          return o ? `object: ${o.block_name || o.layer || o.kind}\n  id=${o.id}\n  strokes=${(o.strokes || []).length} verts=${vCount}\n  rooms=${rLabel}\n  sources=${(o.source_entity_ids || []).length}` : `object: ${s.id}`;
         }
         const f = allFixtures(layout).find((x) => x.id === s.id);
-        return f ? `fixture: ${f.block_name || f.layer || "fixture"}\n  id=${f.id}\n  midpoint=(${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\n  room=${f.room_id || "unassigned"}` : `fixture: ${s.id}`;
+        const rLabel = roomIdsOf(f).join(", ") || "unassigned";
+        return f ? `fixture: ${f.block_name || f.layer || "fixture"}\n  id=${f.id}\n  midpoint=(${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\n  rooms=${rLabel}` : `fixture: ${s.id}`;
       });
+      if (selectedEntities.length) {
+        lines.push(`dxf entities selected: ${selectedEntities.length}`);
+      }
       selectedEl.textContent = lines.join("\n");
     }
     function renderLastEvent(evt, message) {
@@ -402,9 +488,27 @@
       const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2));
       return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
     }
+    function hitTestEntity(w, tolW) {
+      for (const ent of layout?.drawing_entities || []) {
+        for (const st of ent.strokes || []) {
+          if (st.length === 1) {
+            if (Math.hypot(w.x - st[0].x, w.y - st[0].y) <= tolW) {
+              return { kind: "dxf", id: ent.id, item: ent };
+            }
+          } else {
+            for (let i = 0; i < st.length - 1; i++) {
+              if (distToSegment(w.x, w.y, st[i], st[i + 1]) <= tolW) {
+                return { kind: "dxf", id: ent.id, item: ent };
+              }
+            }
+          }
+        }
+      }
+      return null;
+    }
     function hitTest(w) {
-      const tolW = 9 / Math.max(view.scale, 1e-6);
-      if (checked("layer-fixtures")) {
+      const tolW = 6 / Math.max(view.scale, 1e-6);
+      if (tool !== "edit_object" && checked("layer-fixtures")) {
         for (const f of allFixtures(layout)) {
           if (Math.hypot(w.x - f.midpoint.x, w.y - f.midpoint.y) <= Math.max(tolW, 0.08)) {
             return { kind: "fixture", id: f.id, item: f };
@@ -412,20 +516,36 @@
         }
       }
       if (checked("layer-objects")) {
+        // Stroke-only hit test so empty bbox space never blocks room or nearby clicks.
+        let best = null, bestD = tolW;
         for (const o of allObjects(layout)) {
-          for (const st of o.strokes || []) {
-            for (let i = 0; i < st.length - 1; i++) {
-              if (distToSegment(w.x, w.y, st[i], st[i + 1]) <= tolW) {
-                return { kind: "object", id: o.id, item: o };
+          const strokes = o.strokes || [];
+          if (!strokes.length) {
+            if (o.center) {
+              const d = Math.hypot(w.x - o.center.x, w.y - o.center.y);
+              if (d <= bestD) { bestD = d; best = o; }
+            }
+            continue;
+          }
+          for (const st of strokes) {
+            if (st.length === 1) {
+              const d = Math.hypot(w.x - st[0].x, w.y - st[0].y);
+              if (d <= bestD) { bestD = d; best = o; }
+            } else {
+              for (let i = 0; i < st.length - 1; i++) {
+                const d = distToSegment(w.x, w.y, st[i], st[i + 1]);
+                if (d <= bestD) { bestD = d; best = o; }
               }
             }
           }
-          if (o.bbox && w.x >= o.bbox.min_x && w.x <= o.bbox.max_x && w.y >= o.bbox.min_y && w.y <= o.bbox.max_y) {
-            return { kind: "object", id: o.id, item: o };
-          }
         }
+        if (best) return { kind: "object", id: best.id, item: best };
       }
-      if (checked("layer-rooms")) {
+      if (tool === "edit_object" && checked("layer-dxf")) {
+        const entHit = hitTestEntity(w, tolW);
+        if (entHit) return entHit;
+      }
+      if (tool !== "edit_object" && checked("layer-rooms")) {
         const room = roomsOf(layout).find((r) => pointInPoly(w.x, w.y, r.boundary || []));
         if (room) return { kind: "room", id: room.id, item: room };
       }
@@ -481,12 +601,17 @@
       }
       if (checked("layer-dxf")) {
         for (const ent of layout.drawing_entities || []) {
+          const isSel = isEntitySelected(ent.id);
+          const isHover = hoverHit?.kind === "dxf" && hoverHit.id === ent.id;
+          const color = isSel ? "#fff066" : isHover ? "#e8eef4" : "rgba(195,210,226,0.45)";
+          const width = isSel ? 2.6 : isHover ? 1.8 : 1.0;
           for (const st of ent.strokes || []) {
             if (st.length === 1) {
               const p = worldToScreen(st[0].x, st[0].y);
-              ctx.fillStyle = "#78889b"; ctx.fillRect(p.x - 1, p.y - 1, 2, 2);
+              ctx.fillStyle = isSel ? "#fff066" : "#78889b";
+              ctx.fillRect(p.x - (isSel ? 3 : 1), p.y - (isSel ? 3 : 1), isSel ? 6 : 2, isSel ? 6 : 2);
             } else {
-              strokePolyline(st, "rgba(195,210,226,0.45)", 1.0);
+              strokePolyline(st, color, width);
             }
           }
         }
@@ -502,8 +627,9 @@
       if (checked("layer-objects")) {
         for (const obj of allObjects(layout)) {
           const active = isSelected("object", obj.id) || (hoverHit?.kind === "object" && hoverHit.id === obj.id);
-          const color = active ? "#ffffff" : (obj.room_id ? "#b388ff" : "#8d6bbf");
-          const width = active ? 2.6 : 1.7;
+          const assigned = roomIdsOf(obj).length > 0;
+          const color = active ? "#ffffff" : (assigned ? "#b388ff" : "#8d6bbf");
+          const width = active ? 2.8 : 1.7;
           if (obj.strokes?.length) {
             for (const st of obj.strokes) strokePolyline(st, color, width);
           } else if (obj.center) {
@@ -541,11 +667,37 @@
           ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = "#9ad07a"; ctx.fill();
         }
       }
-      // Snap cursor indicator
+      // Box-select rectangle in edit_object mode
+      if (boxDrag) {
+        const x = Math.min(boxDrag.startScreen.x, boxDrag.curScreen.x);
+        const y = Math.min(boxDrag.startScreen.y, boxDrag.curScreen.y);
+        const w = Math.abs(boxDrag.curScreen.x - boxDrag.startScreen.x);
+        const h = Math.abs(boxDrag.curScreen.y - boxDrag.startScreen.y);
+        ctx.fillStyle = "rgba(62, 207, 207, 0.12)";
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "#3ecfcf";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 3]);
+        ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
+      }
+      // Snap cursor indicator (circle=vertex, diamond=mid, square=edge)
       if ((tool === "draw_wall" || tool === "trace_room") && snapPoint) {
         const p = worldToScreen(snapPoint.x, snapPoint.y);
-        ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
-        ctx.strokeStyle = "#9ad07a"; ctx.lineWidth = 1.8; ctx.stroke();
+        ctx.lineWidth = 1.8;
+        if (snapPoint.kind === "mid") {
+          ctx.strokeStyle = "#e6c07b";
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y - 7); ctx.lineTo(p.x + 7, p.y);
+          ctx.lineTo(p.x, p.y + 7); ctx.lineTo(p.x - 7, p.y);
+          ctx.closePath(); ctx.stroke();
+        } else if (snapPoint.kind === "edge") {
+          ctx.strokeStyle = "#3ecfcf";
+          ctx.strokeRect(p.x - 6, p.y - 6, 12, 12);
+        } else {
+          ctx.strokeStyle = "#9ad07a";
+          ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.stroke();
+        }
       }
     }
     function renderCounts() {
@@ -578,6 +730,7 @@
         id: f.id,
         midpoint: { x: f.midpoint.x, y: f.midpoint.y },
         room_id: f.room_id ?? null,
+        room_ids: roomIdsOf(f),
         layer: f.layer ?? null,
         block_name: f.block_name ?? null,
       });
@@ -596,8 +749,8 @@
           dimensions: r.dimensions,
           door_ids: r.door_ids || [],
           window_ids: r.window_ids || [],
-          objects: objs.filter((o) => o.room_id === r.id),
-          fixtures: fixs.filter((f) => f.room_id === r.id).map(stripFixture),
+          objects: objs.filter((o) => inRoom(o, r.id)),
+          fixtures: fixs.filter((f) => inRoom(f, r.id)).map(stripFixture),
         })),
         unassigned_objects: layout.unassigned_objects || [],
         unassigned_fixtures: (layout.unassigned_fixtures || []).map(stripFixture),
@@ -716,10 +869,83 @@
         .catch((err) => setStatus(err.message, "err"));
     }
 
+    function pointInBox(x, y, box) {
+      return x >= box.min_x && x <= box.max_x && y >= box.min_y && y <= box.max_y;
+    }
+    function segIntersectsBox(a, b, box) {
+      if (pointInBox(a.x, a.y, box) || pointInBox(b.x, b.y, box)) return true;
+      // Liang-Barsky parametric segment-AABB clip
+      const dx = b.x - a.x, dy = b.y - a.y;
+      let t0 = 0, t1 = 1;
+      const checks = [
+        [-dx, a.x - box.min_x],
+        [dx, box.max_x - a.x],
+        [-dy, a.y - box.min_y],
+        [dy, box.max_y - a.y],
+      ];
+      for (const [p, q] of checks) {
+        if (Math.abs(p) < 1e-12) {
+          if (q < 0) return false;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return t0 <= t1;
+    }
+    function strokesIntersectBox(strokes, box) {
+      for (const st of strokes || []) {
+        if (!st || !st.length) continue;
+        if (st.length === 1) {
+          if (pointInBox(st[0].x, st[0].y, box)) return true;
+          continue;
+        }
+        for (let i = 0; i < st.length - 1; i++) {
+          if (segIntersectsBox(st[i], st[i + 1], box)) return true;
+        }
+      }
+      return false;
+    }
+    function applyBoxSelect(box, additive) {
+      const nextObjs = additive ? selected.filter((s) => s.kind === "object").map((s) => s.id) : [];
+      const nextEnts = additive ? [...selectedEntities] : [];
+      const objSet = new Set(nextObjs);
+      const entSet = new Set(nextEnts);
+      for (const o of allObjects(layout)) {
+        if (objSet.has(o.id)) continue;
+        const hit = o.strokes?.length
+          ? strokesIntersectBox(o.strokes, box)
+          : (o.center && pointInBox(o.center.x, o.center.y, box));
+        if (hit) {
+          objSet.add(o.id);
+          nextObjs.push(o.id);
+        }
+      }
+      for (const ent of layout.drawing_entities || []) {
+        // Box-select skips already-claimed DXF strokes and graph walls by default.
+        if (claimedEntityIds.has(ent.id) || wallEntityIds.has(ent.id)) continue;
+        if (entSet.has(ent.id)) continue;
+        if (strokesIntersectBox(ent.strokes, box)) {
+          entSet.add(ent.id);
+          nextEnts.push(ent.id);
+        }
+      }
+      selected = nextObjs.map((id) => ({ kind: "object", id }));
+      selectedEntities = nextEnts;
+      renderSelected(); setButtons(); draw();
+    }
+
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);
       const rect = canvas.getBoundingClientRect();
-      const raw = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const raw = screenToWorld(sx, sy);
       const snapped = findSnap(raw);
       const w = (tool === "draw_wall" || tool === "trace_room") && snapped ? snapped : raw;
 
@@ -740,6 +966,16 @@
           selected = hit ? [{ kind: hit.kind, id: hit.id }] : [];
         }
         renderSelected(); setButtons(); draw();
+        return;
+      }
+      if (tool === "edit_object") {
+        boxDrag = {
+          startScreen: { x: sx, y: sy },
+          curScreen: { x: sx, y: sy },
+          startWorld: raw,
+          curWorld: raw,
+          shift: e.shiftKey,
+        };
         return;
       }
       if (tool === "restore") {
@@ -773,9 +1009,53 @@
     canvas.addEventListener("dblclick", () => {
       if (tool === "trace_room" && tracePts.length >= 3) finishTraceRoom();
     });
-    canvas.addEventListener("pointerup", () => { drag = null; canvas.classList.remove("dragging"); });
+    canvas.addEventListener("pointerup", (e) => {
+      drag = null;
+      canvas.classList.remove("dragging");
+      if (boxDrag) {
+        const bd = boxDrag;
+        boxDrag = null;
+        const pxDist = Math.hypot(bd.curScreen.x - bd.startScreen.x, bd.curScreen.y - bd.startScreen.y);
+        if (pxDist > 4) {
+          const box = {
+            min_x: Math.min(bd.startWorld.x, bd.curWorld.x),
+            min_y: Math.min(bd.startWorld.y, bd.curWorld.y),
+            max_x: Math.max(bd.startWorld.x, bd.curWorld.x),
+            max_y: Math.max(bd.startWorld.y, bd.curWorld.y),
+          };
+          applyBoxSelect(box, bd.shift);
+        } else {
+          const hit = hitTest(bd.startWorld);
+          if (hit?.kind === "object") {
+            if (bd.shift) {
+              const exists = isSelected("object", hit.id);
+              selected = exists
+                ? selected.filter((s) => !(s.kind === "object" && s.id === hit.id))
+                : [...selected.filter((s) => s.kind === "object"), { kind: "object", id: hit.id }];
+            } else {
+              selected = [{ kind: "object", id: hit.id }];
+              selectedEntities = [];
+            }
+          } else if (hit?.kind === "dxf") {
+            if (bd.shift) {
+              selectedEntities = isEntitySelected(hit.id)
+                ? selectedEntities.filter((id) => id !== hit.id)
+                : [...selectedEntities, hit.id];
+            } else {
+              selected = [];
+              selectedEntities = [hit.id];
+            }
+          } else if (!bd.shift) {
+            selected = [];
+            selectedEntities = [];
+          }
+          renderSelected(); setButtons(); draw();
+        }
+      }
+    });
     canvas.addEventListener("pointermove", (e) => {
       const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
       if (drag) {
         view.ox = drag.ox + (e.clientX - drag.x);
         view.oy = drag.oy + (e.clientY - drag.y);
@@ -783,22 +1063,32 @@
         return;
       }
       if (!layout) return;
-      const w = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const w = screenToWorld(sx, sy);
       cursorWorld = w;
+      if (boxDrag) {
+        boxDrag.curScreen = { x: sx, y: sy };
+        boxDrag.curWorld = w;
+        draw();
+        return;
+      }
       snapPoint = (tool === "draw_wall" || tool === "trace_room") ? findSnap(w) : null;
       hoverHit = hitTest(w);
       if (hoverHit?.kind === "fixture") {
         const f = hoverHit.item;
-        hoverEl.textContent = `fixture ${f.block_name || f.layer || ""}\nmidpoint (${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\nroom ${f.room_id || "unassigned"}`;
+        hoverEl.textContent = `fixture ${f.block_name || f.layer || ""}\nmidpoint (${f.midpoint.x.toFixed(4)}, ${f.midpoint.y.toFixed(4)})\nrooms ${roomIdsOf(f).join(", ") || "unassigned"}`;
       } else if (hoverHit?.kind === "object") {
         const o = hoverHit.item;
         const vCount = (o.strokes || []).reduce((acc, st) => acc + st.length, 0);
-        hoverEl.textContent = `object ${o.block_name || o.layer || o.kind}\nverts ${vCount} · room ${o.room_id || "unassigned"}`;
+        hoverEl.textContent = `object ${o.block_name || o.layer || o.kind}\nverts ${vCount} · rooms ${roomIdsOf(o).join(", ") || "unassigned"}`;
+      } else if (hoverHit?.kind === "dxf") {
+        const ent = hoverHit.item;
+        const tags = [claimedEntityIds.has(ent.id) ? "claimed" : "free", wallEntityIds.has(ent.id) ? "wall" : ""].filter(Boolean).join(", ");
+        hoverEl.textContent = `dxf ${ent.kind} · layer ${ent.layer || "0"}\n${ent.block_name ? `block ${ent.block_name} · ` : ""}[${tags}]`;
       } else if (hoverHit?.kind === "room") {
         const r = hoverHit.item;
         hoverEl.textContent = `${r.name || r.kind}\narea ${r.area_m2?.toFixed?.(2) ?? "?"} m² · objs ${(r.object_ids || []).length} · fix ${(r.fixture_ids || []).length}`;
       } else {
-        hoverEl.textContent = `${(snapPoint || w).x.toFixed(3)}, ${(snapPoint || w).y.toFixed(3)} m${snapPoint ? " [SNAP]" : ""}`;
+        hoverEl.textContent = `${(snapPoint || w).x.toFixed(3)}, ${(snapPoint || w).y.toFixed(3)} m${snapPoint ? ` [SNAP ${snapPoint.kind}]` : ""}`;
       }
       draw();
     });
@@ -812,7 +1102,7 @@
       draw();
     }, { passive: false });
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { pendingLine = null; tracePts = []; draw(); }
+      if (e.key === "Escape") { pendingLine = null; tracePts = []; boxDrag = null; selectedEntities = []; renderSelected(); setButtons(); draw(); }
       if (e.key === "Enter" && tool === "trace_room") finishTraceRoom();
     });
 
@@ -851,6 +1141,27 @@
       reader.readAsText(file);
     });
     document.getElementById("export-studio").addEventListener("click", exportStudioJson);
+    document.getElementById("complete-obj").addEventListener("click", () => {
+      const oIds = selectedByKind("object");
+      if (!oIds.length) return;
+      const baseId = oIds[0];
+      postEvent("merge_objects", oIds, { drawing_entity_ids: selectedEntities })
+        .then(() => {
+          selected = [{ kind: "object", id: baseId }];
+          selectedEntities = [];
+          renderSelected(); setButtons(); draw();
+        })
+        .catch((err) => setStatus(err.message, "err"));
+    });
+    document.getElementById("create-obj").addEventListener("click", () => {
+      if (!selectedEntities.length) return;
+      postEvent("create_object", [], { drawing_entity_ids: selectedEntities })
+        .then(() => {
+          selectedEntities = [];
+          renderSelected(); setButtons(); draw();
+        })
+        .catch((err) => setStatus(err.message, "err"));
+    });
     document.getElementById("conv-room").addEventListener("click", () => runConversion("room"));
     document.getElementById("conv-object").addEventListener("click", () => runConversion("object"));
     document.getElementById("conv-fixture").addEventListener("click", () => runConversion("fixture"));

@@ -32,6 +32,41 @@ FURNITURE_KEYWORDS = (
     "stair",
     "sink",
     "bath",
+    "desk",
+    "wardrobe",
+    "closet",
+    "cabinet",
+    "shelf",
+    "tv",
+    "fridge",
+    "stove",
+    "oven",
+    "range",
+    "shower",
+    "tub",
+    "wc",
+    "vanity",
+    "counter",
+    "appliance",
+    "sanitary",
+    "plumb",
+    "millwork",
+    "joinery",
+    "casework",
+    "seating",
+    "couch",
+    "nightstand",
+    "dresser",
+    "island",
+    "washer",
+    "dryer",
+    "f-",
+    "i-furn",
+    "p-san",
+    "a-furn",
+    "eq-",
+    "mob",
+    "meuble",
 )
 LINE_KINDS = {"line", "lwpolyline", "polyline", "arc"}
 ARC_SOURCE_TYPES = {"ARC", "ELLIPSE"}
@@ -82,13 +117,17 @@ class HeuristicEntityClassifier:
         closed = _is_closed_ring(primitive)
         is_arc = kind == "arc" or primitive.source_entity_type.upper() in ARC_SOURCE_TYPES
         is_circle = kind == "circle" or primitive.source_entity_type.upper() == "CIRCLE"
-        swing = (is_arc or (not closed and 0.08 <= curvature and 0.3 <= length <= 3.0)) and not named_wall
+        swing = (
+            (is_arc or (not closed and 0.08 <= curvature and 0.3 <= length <= 3.0))
+            and not named_wall
+            and not named_furniture
+        )
         small_closed = closed and extent < 2.5 and not named_wall
         block_fixture = (
             bool(primitive.block_name)
             and not named_wall
             and not named_opening
-            and length < 0.85
+            and (named_furniture or extent < 3.5)
         )
 
         if kind == "text" or _keyword_hits(blob, ("text", "anno", "label", "mtext")):

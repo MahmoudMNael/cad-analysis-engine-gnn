@@ -440,3 +440,216 @@ def test_create_room_captures_enclosed_objects_and_fixtures():
     assert room.fixture_ids == ["fix1"]
 
 
+def test_draw_wall_wall_to_wall_splits_single_room_and_replaces_parent():
+    r1 = _room("r1", 0, 0, 6, 4)
+    base = _layout(r1)
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.DRAW_WALL,
+                target_ids=[],
+                payload={"start_x": 3.0, "start_y": 0.0, "end_x": 3.0, "end_y": 4.0},
+                sequence=1,
+            )
+        ],
+    )
+    assert len(derived.rooms) == 2
+    assert all(r.id != "r1" for r in derived.rooms)
+    assert abs(sum(r.area_m2 for r in derived.rooms) - 24.0) < 1e-6
+    assert {round(r.area_m2, 4) for r in derived.rooms} == {12.0}
+    assert all(r.parent_room_id == "r1" for r in derived.rooms)
+
+
+def test_draw_wall_spanning_two_adjacent_rooms_cuts_both():
+    r1 = _room("r1", 0, 0, 4, 4)
+    r2 = _room("r2", 4, 0, 8, 4)
+    base = _layout(r1, r2)
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.DRAW_WALL,
+                target_ids=[],
+                payload={"start_x": 0.0, "start_y": 2.0, "end_x": 8.0, "end_y": 2.0},
+                sequence=1,
+            )
+        ],
+    )
+    assert len(derived.rooms) == 4
+    assert all(r.id not in {"r1", "r2"} for r in derived.rooms)
+    assert abs(sum(r.area_m2 for r in derived.rooms) - 32.0) < 1e-6
+    assert {round(r.area_m2, 4) for r in derived.rooms} == {8.0}
+
+
+def test_draw_wall_dangling_inside_room_leaves_room_unchanged():
+    r1 = _room("r1", 0, 0, 6, 4)
+    base = _layout(r1)
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.DRAW_WALL,
+                target_ids=[],
+                payload={"start_x": 3.0, "start_y": 0.0, "end_x": 3.0, "end_y": 2.0},
+                sequence=1,
+            )
+        ],
+    )
+    assert [r.id for r in derived.rooms] == ["r1"]
+    assert abs(derived.rooms[0].area_m2 - 24.0) < 1e-6
+
+
+def test_overlapping_traced_room_shares_objects_and_fixtures_but_texts_stay_single():
+    from packages.contracts.dto.layout import FixtureDto, TextDto
+
+    outer = _room("outer", 0, 0, 10, 8)
+    inner_obj = _sample_object("obj1", 2.0, 2.0, 3.0, 3.0)
+    inner_fix = FixtureDto(id="fix1", midpoint=PointDto(x=2.5, y=2.5))
+    inner_txt = TextDto(
+        id="txt1",
+        content="Lounge",
+        position=PointDto(x=2.5, y=2.5),
+        bbox=BBoxDto(min_x=2.0, min_y=2.0, max_x=3.0, max_y=3.0),
+    )
+    base = _layout(outer).model_copy(
+        update={"unassigned_objects": [inner_obj], "unassigned_fixtures": [inner_fix], "texts": [inner_txt]}
+    )
+    derived = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.CREATE_ROOM,
+                target_ids=[],
+                payload={
+                    "boundary": [{"x": 1, "y": 1}, {"x": 5, "y": 1}, {"x": 5, "y": 5}, {"x": 1, "y": 5}],
+                    "name": "Zone A",
+                },
+                sequence=1,
+            )
+        ],
+    )
+    assert len(derived.rooms) == 2
+    by_id = {r.id: r for r in derived.rooms}
+    traced = next(r for r in derived.rooms if r.name == "Zone A")
+    assert set(derived.objects[0].room_ids) == {"outer", traced.id}
+    assert derived.objects[0].room_id == "outer"
+    assert by_id["outer"].object_ids == ["obj1"]
+    assert by_id[traced.id].object_ids == ["obj1"]
+    assert set(derived.fixtures[0].room_ids) == {"outer", traced.id}
+    assert derived.fixtures[0].room_id == "outer"
+    assert by_id["outer"].fixture_ids == ["fix1"]
+    assert by_id[traced.id].fixture_ids == ["fix1"]
+    assert derived.texts[0].room_id == "outer"
+
+
+def test_merge_objects_and_create_object_with_undo():
+    from packages.contracts.dto.layout import DrawingEntityDto
+
+    room = _room("r1", 0, 0, 10, 8)
+    o1 = _sample_object("obj1", 1.0, 1.0, 2.0, 2.0).model_copy(update={"source_entity_ids": ["e1"]})
+    o2 = _sample_object("obj2", 2.1, 1.0, 2.5, 2.0).model_copy(update={"source_entity_ids": ["e2"]})
+    e_free = DrawingEntityDto(
+        id="e_free",
+        kind="line",
+        layer="FURNITURE",
+        strokes=[[PointDto(x=2.6, y=1.0), PointDto(x=3.0, y=2.0)]],
+    )
+    e_new = DrawingEntityDto(
+        id="e_new",
+        kind="lwpolyline",
+        layer="FURNITURE",
+        closed=True,
+        strokes=[[
+            PointDto(x=6.0, y=2.0), PointDto(x=7.0, y=2.0),
+            PointDto(x=7.0, y=3.0), PointDto(x=6.0, y=3.0),
+            PointDto(x=6.0, y=2.0),
+        ]],
+    )
+    base = _layout(room).model_copy(
+        update={"unassigned_objects": [o1, o2], "drawing_entities": [e_free, e_new]}
+    )
+    merged = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.MERGE_OBJECTS,
+                target_ids=["obj1", "obj2"],
+                payload={"drawing_entity_ids": ["e_free"]},
+                sequence=1,
+            ),
+            _event(
+                FeedbackAction.CREATE_OBJECT,
+                target_ids=[],
+                payload={"drawing_entity_ids": ["e_new"]},
+                sequence=2,
+            ),
+        ],
+    )
+    assert len(merged.objects) == 2
+    by_id = {o.id: o for o in merged.objects}
+    assert "obj1" in by_id and "obj2" not in by_id
+    comp = by_id["obj1"]
+    assert comp.source_entity_ids == ["e1", "e2", "e_free"]
+    assert abs(comp.bbox.min_x - 1.0) < 1e-6
+    assert abs(comp.bbox.max_x - 3.0) < 1e-6
+    assert comp.room_ids == ["r1"]
+    created = next(o for o in merged.objects if o.id != "obj1")
+    assert created.source_entity_ids == ["e_new"]
+    assert created.room_ids == ["r1"]
+
+    # Retract merge_objects via UNDO
+    undone = reduce_view(
+        base,
+        [
+            _event(
+                FeedbackAction.MERGE_OBJECTS,
+                target_ids=["obj1", "obj2"],
+                payload={"drawing_entity_ids": ["e_free"]},
+                sequence=1,
+                retracted="evt-2",
+            ),
+            _event(FeedbackAction.UNDO, target_ids=["evt-1"], sequence=2),
+        ],
+    )
+    assert {o.id for o in undone.objects} == {"obj1", "obj2"}
+
+
+def test_validate_merge_and_create_object():
+    import pytest
+    from packages.common.errors import InvalidTargetError
+    from packages.contracts.dto.layout import DrawingEntityDto
+    from packages.views.validate import prepare_feedback
+
+    room = _room("r1", 0, 0, 10, 8)
+    o1 = _sample_object("obj1", 1.0, 1.0, 2.0, 2.0)
+    e1 = DrawingEntityDto(id="e1", kind="line", strokes=[[PointDto(x=3, y=1), PointDto(x=4, y=1)]])
+    layout = _layout(room).model_copy(update={"objects": [o1], "drawing_entities": [e1]})
+
+    with pytest.raises(InvalidTargetError):
+        prepare_feedback(
+            action=FeedbackAction.MERGE_OBJECTS,
+            target_ids=["obj1"],
+            payload={},
+            actor="user",
+            layout=layout,
+            events=[],
+        )
+    with pytest.raises(InvalidTargetError):
+        prepare_feedback(
+            action=FeedbackAction.CREATE_OBJECT,
+            target_ids=[],
+            payload={"drawing_entity_ids": ["missing"]},
+            actor="user",
+            layout=layout,
+            events=[],
+        )
+    ok = prepare_feedback(
+        action=FeedbackAction.MERGE_OBJECTS,
+        target_ids=["obj1"],
+        payload={"drawing_entity_ids": ["e1"]},
+        actor="user",
+        layout=layout,
+        events=[],
+    )
+    assert ok.payload["drawing_entity_ids"] == ["e1"]

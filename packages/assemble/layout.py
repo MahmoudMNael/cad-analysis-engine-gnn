@@ -86,6 +86,7 @@ def _opening_dto(portal: Portal) -> OpeningDto:
 
 def _object_dto(obj: PlacedObject) -> ObjectDto:
     strokes = obj.strokes if obj.strokes else strokes_from_geometry(obj.geometry)
+    room_ids = list(obj.room_ids) if obj.room_ids else ([obj.room_id] if obj.room_id else [])
     return ObjectDto(
         id=obj.id,
         kind=obj.kind,
@@ -95,6 +96,8 @@ def _object_dto(obj: PlacedObject) -> ObjectDto:
         layer=obj.layer,
         block_name=obj.block_name,
         room_id=obj.room_id,
+        room_ids=room_ids,
+        source_entity_ids=list(obj.primitive_ids),
         confidence=obj.confidence,
     )
 

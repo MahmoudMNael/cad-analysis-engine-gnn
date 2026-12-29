@@ -19,6 +19,11 @@ from packages.views.create_room import (
     parse_boundary_points,
 )
 from packages.views.delete import delete_room
+from packages.views.edit_objects import (
+    create_object_from_entities,
+    merge_objects,
+    parse_drawing_entity_ids,
+)
 from packages.views.merge import merge_rooms
 from packages.views.models import (
     OBJECT_TOLERANCE_M,
@@ -97,6 +102,22 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
                     dumped["name"] = cleaned
                     view.rooms[room_id] = RoomDto.model_validate(dumped)
                     view.names[room_id] = cleaned
+        elif action == FeedbackAction.MERGE_OBJECTS.value:
+            merge_objects(
+                view,
+                physical_layout,
+                event.target_ids,
+                parse_drawing_entity_ids(dict(event.payload)),
+            )
+        elif action == FeedbackAction.CREATE_OBJECT.value:
+            create_object_from_entities(
+                view,
+                physical_layout,
+                parse_drawing_entity_ids(dict(event.payload)),
+                kind=str(event.payload.get("kind") or "furniture"),
+                layer=event.payload.get("layer"),
+                block_name=event.payload.get("block_name"),
+            )
         elif action in CONVERSION_MAP:
             convert_entities(view, action, event.target_ids, dict(event.payload))
         elif action in {FeedbackAction.ACCEPT.value, FeedbackAction.MARK_ENTITY.value}:
@@ -154,6 +175,28 @@ def _room_assignment_index(
     return ids, by_id, SpatialIndex.build(list(zip(ids, geoms)))
 
 
+def _containing_room_ids(
+    room_ids: Sequence[str],
+    by_id: dict[str, tuple[Polygon, BaseGeometry]],
+    index: SpatialIndex,
+    x: float,
+    y: float,
+    strokes: Sequence[Sequence[PointDto]] = (),
+) -> list[str]:
+    matched: list[str] = []
+    seen: set[str] = set()
+    for pt in _probe_points(x, y, strokes):
+        hits = set(index.query(expand_bounds(pt, OBJECT_TOLERANCE_M)))
+        for room_id in room_ids:
+            if room_id not in hits or room_id in seen:
+                continue
+            geom, buffered = by_id[room_id]
+            if geom.contains(pt) or buffered.contains(pt):
+                seen.add(room_id)
+                matched.append(room_id)
+    return matched
+
+
 def _containing_room_id(
     room_ids: Sequence[str],
     by_id: dict[str, tuple[Polygon, BaseGeometry]],
@@ -162,15 +205,8 @@ def _containing_room_id(
     y: float,
     strokes: Sequence[Sequence[PointDto]] = (),
 ) -> str | None:
-    for pt in _probe_points(x, y, strokes):
-        hits = set(index.query(expand_bounds(pt, OBJECT_TOLERANCE_M)))
-        for room_id in room_ids:
-            if room_id not in hits:
-                continue
-            geom, buffered = by_id[room_id]
-            if geom.contains(pt) or buffered.contains(pt):
-                return room_id
-    return None
+    hits = _containing_room_ids(room_ids, by_id, index, x, y, strokes)
+    return hits[0] if hits else None
 
 
 def _reassign_objects(
@@ -182,15 +218,17 @@ def _reassign_objects(
     room_objects: dict[str, list[str]] = {room.id: [] for room in rooms}
     room_ids, by_id, index = _room_assignment_index(rooms)
     for obj in combined:
-        room_id = _containing_room_id(room_ids, by_id, index, obj.center.x, obj.center.y, obj.strokes)
+        matched_rooms = _containing_room_ids(room_ids, by_id, index, obj.center.x, obj.center.y, obj.strokes)
         dumped = obj.model_dump()
-        dumped["room_id"] = room_id
+        dumped["room_id"] = matched_rooms[0] if matched_rooms else None
+        dumped["room_ids"] = matched_rooms
         updated = ObjectDto.model_validate(dumped)
-        if room_id is None:
+        if not matched_rooms:
             unassigned.append(updated)
         else:
             assigned.append(updated)
-            room_objects[room_id].append(updated.id)
+            for rid in matched_rooms:
+                room_objects[rid].append(updated.id)
     relocated: list[RoomDto] = []
     for room in rooms:
         dumped = room.model_dump()
@@ -209,17 +247,19 @@ def _reassign_fixtures(
     room_fixtures: dict[str, list[str]] = {room.id: [] for room in rooms}
     room_ids, by_id, index = _room_assignment_index(rooms)
     for fix in combined:
-        room_id = _containing_room_id(
+        matched_rooms = _containing_room_ids(
             room_ids, by_id, index, fix.midpoint.x, fix.midpoint.y, fix.strokes
         )
         dumped = fix.model_dump()
-        dumped["room_id"] = room_id
+        dumped["room_id"] = matched_rooms[0] if matched_rooms else None
+        dumped["room_ids"] = matched_rooms
         updated = FixtureDto.model_validate(dumped)
-        if room_id is None:
+        if not matched_rooms:
             unassigned.append(updated)
         else:
             assigned.append(updated)
-            room_fixtures[room_id].append(updated.id)
+            for rid in matched_rooms:
+                room_fixtures[rid].append(updated.id)
     relocated: list[RoomDto] = []
     for room in rooms:
         dumped = room.model_dump()
