@@ -19,6 +19,11 @@ from packages.views.create_room import (
     parse_boundary_points,
 )
 from packages.views.delete import delete_room
+from packages.views.edit_objects import (
+    create_object_from_entities,
+    merge_objects,
+    parse_drawing_entity_ids,
+)
 from packages.views.merge import merge_rooms
 from packages.views.models import (
     OBJECT_TOLERANCE_M,
@@ -97,6 +102,22 @@ def reduce_view(physical_layout: LayoutDto, events: Sequence[Any]) -> LayoutDto:
                     dumped["name"] = cleaned
                     view.rooms[room_id] = RoomDto.model_validate(dumped)
                     view.names[room_id] = cleaned
+        elif action == FeedbackAction.MERGE_OBJECTS.value:
+            merge_objects(
+                view,
+                physical_layout,
+                event.target_ids,
+                parse_drawing_entity_ids(dict(event.payload)),
+            )
+        elif action == FeedbackAction.CREATE_OBJECT.value:
+            create_object_from_entities(
+                view,
+                physical_layout,
+                parse_drawing_entity_ids(dict(event.payload)),
+                kind=str(event.payload.get("kind") or "furniture"),
+                layer=event.payload.get("layer"),
+                block_name=event.payload.get("block_name"),
+            )
         elif action in CONVERSION_MAP:
             convert_entities(view, action, event.target_ids, dict(event.payload))
         elif action in {FeedbackAction.ACCEPT.value, FeedbackAction.MARK_ENTITY.value}:

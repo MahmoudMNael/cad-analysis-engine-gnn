@@ -169,6 +169,37 @@ def prepare_feedback(
             raise InvalidTargetError("rename_room requires payload.name")
         payload["name"] = name.strip()
         return PreparedFeedback(action, [index[targets[0]]], payload, actor)
+    if action == FeedbackAction.MERGE_OBJECTS:
+        from packages.views.edit_objects import parse_drawing_entity_ids
+
+        obj_ids = {o.id for o in (*layout.objects, *layout.unassigned_objects)}
+        if not targets:
+            raise InvalidTargetError("merge_objects requires at least one target object id")
+        missing = [tid for tid in targets if tid not in obj_ids]
+        if missing:
+            raise InvalidTargetError("unknown object id", {"target_ids": ",".join(missing)})
+        ent_ids = parse_drawing_entity_ids(payload)
+        valid_ents = {e.id for e in layout.drawing_entities}
+        missing_ents = [eid for eid in ent_ids if eid not in valid_ents]
+        if missing_ents:
+            raise InvalidTargetError("unknown drawing entity id", {"drawing_entity_ids": ",".join(missing_ents)})
+        if len(set(targets)) < 2 and not ent_ids:
+            raise InvalidTargetError("merge_objects requires at least two objects or one drawing entity")
+        payload["drawing_entity_ids"] = ent_ids
+        return PreparedFeedback(action, targets, payload, actor)
+    if action == FeedbackAction.CREATE_OBJECT:
+        from packages.views.edit_objects import parse_drawing_entity_ids
+
+        ent_ids = parse_drawing_entity_ids(payload)
+        if not ent_ids:
+            raise InvalidTargetError("create_object requires payload.drawing_entity_ids")
+        valid_ents = {e.id for e in layout.drawing_entities}
+        missing_ents = [eid for eid in ent_ids if eid not in valid_ents]
+        if missing_ents:
+            raise InvalidTargetError("unknown drawing entity id", {"drawing_entity_ids": ",".join(missing_ents)})
+        payload["drawing_entity_ids"] = ent_ids
+        payload.setdefault("kind", "furniture")
+        return PreparedFeedback(action, targets, payload, actor)
     if action.value in _conversion_map():
         return _prepare_conversion(action, targets, payload, actor, layout)
     if action == FeedbackAction.ACCEPT:

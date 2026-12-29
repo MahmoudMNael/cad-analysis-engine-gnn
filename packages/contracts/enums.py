@@ -120,6 +120,8 @@ class FeedbackAction(StrEnum):
     FIXTURE_TO_OBJECT = "fixture_to_object"
     ROOM_TO_FIXTURE = "room_to_fixture"
     FIXTURE_TO_ROOM = "fixture_to_room"
+    MERGE_OBJECTS = "merge_objects"
+    CREATE_OBJECT = "create_object"
     UNDO = "undo"
 
 
