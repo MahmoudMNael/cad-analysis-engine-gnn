@@ -84,7 +84,6 @@
     <span class="sep"></span>
     <button id="complete-obj" class="accent-obj" disabled>Complete</button>
     <button id="create-obj" class="accent-obj" disabled>Create obj</button>
-    <button id="add-nearby" class="secondary" disabled>Add nearby</button>
     <span class="sep"></span>
     <button id="conv-room" class="secondary" disabled>→ Room</button>
     <button id="conv-object" class="accent-obj" disabled>→ Object</button>
@@ -154,7 +153,6 @@
     const jobMetaEl = document.getElementById("jobmeta");
 
     const SNAP_PX = 12;
-    const NEARBY_M = 0.30;
     let layout = null, faces = [], jobInfo = null;
     let view = { scale: 1, ox: 40, oy: 40 }, drag = null, hoverHit = null;
     let tool = "pan";
@@ -163,7 +161,6 @@
     let selectedEntities = [];
     let claimedEntityIds = new Set();
     let wallEntityIds = new Set();
-    let nearbyCandidates = { objectIds: [], entityIds: [] };
     let boxDrag = null;
     let pendingLine = null;
     let tracePts = [];
@@ -231,7 +228,6 @@
       snapPoint = null;
       boxDrag = null;
       if (next !== "edit_object") selectedEntities = [];
-      computeNearby();
       document.querySelectorAll(".toolbar [data-tool]").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.tool === next);
       });
@@ -249,12 +245,8 @@
       const onlyKind = (rSel.length > 0) + (oSel.length > 0) + (fSel.length > 0) === 1 && eCount === 0
         ? (rSel.length ? "room" : oSel.length ? "object" : "fixture")
         : null;
-      const nearbyTotal = nearbyCandidates.objectIds.length + nearbyCandidates.entityIds.length;
       document.getElementById("complete-obj").disabled = !ready || oSel.length < 1 || (oSel.length < 2 && eCount < 1);
       document.getElementById("create-obj").disabled = !ready || oSel.length > 0 || eCount < 1;
-      const addNearbyBtn = document.getElementById("add-nearby");
-      addNearbyBtn.disabled = !ready || oSel.length < 1 || nearbyTotal === 0;
-      addNearbyBtn.textContent = nearbyTotal > 0 ? `Add nearby (${nearbyTotal})` : "Add nearby";
       document.getElementById("conv-room").disabled = !ready || (onlyKind !== "object" && onlyKind !== "fixture");
       document.getElementById("conv-object").disabled = !ready || (onlyKind !== "room" && onlyKind !== "fixture");
       document.getElementById("conv-fixture").disabled = !ready || (onlyKind !== "room" && onlyKind !== "object");
@@ -359,30 +351,6 @@
       }
       return Number.isFinite(minX) ? { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY } : null;
     }
-    function bboxGap(a, b) {
-      const gx = Math.max(0, Math.max(a.min_x, b.min_x) - Math.min(a.max_x, b.max_x));
-      const gy = Math.max(0, Math.max(a.min_y, b.min_y) - Math.min(a.max_y, b.max_y));
-      return Math.hypot(gx, gy);
-    }
-    function computeNearby() {
-      nearbyCandidates = { objectIds: [], entityIds: [] };
-      if (!layout || tool !== "edit_object") return;
-      const oSelIds = new Set(selectedByKind("object"));
-      if (!oSelIds.size) return;
-      const baseObjs = allObjects(layout).filter((o) => oSelIds.has(o.id));
-      const baseBoxes = baseObjs.map((o) => o.bbox || strokesBBox(o.strokes)).filter(Boolean);
-      if (!baseBoxes.length) return;
-      const closeToBase = (box) => box && baseBoxes.some((bb) => bboxGap(bb, box) <= NEARBY_M);
-      for (const o of allObjects(layout)) {
-        if (oSelIds.has(o.id)) continue;
-        if (closeToBase(o.bbox || strokesBBox(o.strokes))) nearbyCandidates.objectIds.push(o.id);
-      }
-      for (const ent of layout.drawing_entities || []) {
-        if (claimedEntityIds.has(ent.id) || wallEntityIds.has(ent.id)) continue;
-        if (isEntitySelected(ent.id)) continue;
-        if (closeToBase(strokesBBox(ent.strokes))) nearbyCandidates.entityIds.push(ent.id);
-      }
-    }
     function applyLayout(next, keepView = false) {
       layout = next;
       rebuildSnapVertices(layout);
@@ -394,7 +362,6 @@
       });
       const validEnts = new Set((layout.drawing_entities || []).map((e) => e.id));
       selectedEntities = selectedEntities.filter((id) => validEnts.has(id));
-      computeNearby();
       if (!keepView) fit();
       renderCounts(); renderWarnings(); renderJobMeta(); renderSelected(); draw(); setButtons();
     }
@@ -426,9 +393,6 @@
       });
       if (selectedEntities.length) {
         lines.push(`dxf entities selected: ${selectedEntities.length}`);
-      }
-      if (nearbyCandidates.objectIds.length || nearbyCandidates.entityIds.length) {
-        lines.push(`nearby (≤${NEARBY_M}m): ${nearbyCandidates.objectIds.length} obj, ${nearbyCandidates.entityIds.length} dxf`);
       }
       selectedEl.textContent = lines.join("\n");
     }
@@ -543,7 +507,7 @@
       return null;
     }
     function hitTest(w) {
-      const tolW = 9 / Math.max(view.scale, 1e-6);
+      const tolW = 6 / Math.max(view.scale, 1e-6);
       if (tool !== "edit_object" && checked("layer-fixtures")) {
         for (const f of allFixtures(layout)) {
           if (Math.hypot(w.x - f.midpoint.x, w.y - f.midpoint.y) <= Math.max(tolW, 0.08)) {
@@ -552,22 +516,30 @@
         }
       }
       if (checked("layer-objects")) {
-        // Stroke-first pass so large bboxes never steal clicks from smaller objects inside them.
+        // Stroke-only hit test so empty bbox space never blocks room or nearby clicks.
+        let best = null, bestD = tolW;
         for (const o of allObjects(layout)) {
-          for (const st of o.strokes || []) {
-            for (let i = 0; i < st.length - 1; i++) {
-              if (distToSegment(w.x, w.y, st[i], st[i + 1]) <= tolW) {
-                return { kind: "object", id: o.id, item: o };
+          const strokes = o.strokes || [];
+          if (!strokes.length) {
+            if (o.center) {
+              const d = Math.hypot(w.x - o.center.x, w.y - o.center.y);
+              if (d <= bestD) { bestD = d; best = o; }
+            }
+            continue;
+          }
+          for (const st of strokes) {
+            if (st.length === 1) {
+              const d = Math.hypot(w.x - st[0].x, w.y - st[0].y);
+              if (d <= bestD) { bestD = d; best = o; }
+            } else {
+              for (let i = 0; i < st.length - 1; i++) {
+                const d = distToSegment(w.x, w.y, st[i], st[i + 1]);
+                if (d <= bestD) { bestD = d; best = o; }
               }
             }
           }
         }
-        // Fallback tight bbox pass
-        for (const o of allObjects(layout)) {
-          if (o.bbox && w.x >= o.bbox.min_x && w.x <= o.bbox.max_x && w.y >= o.bbox.min_y && w.y <= o.bbox.max_y) {
-            return { kind: "object", id: o.id, item: o };
-          }
-        }
+        if (best) return { kind: "object", id: best.id, item: best };
       }
       if (tool === "edit_object" && checked("layer-dxf")) {
         const entHit = hitTestEntity(w, tolW);
@@ -627,23 +599,19 @@
           }
         }
       }
-      const nearbyEntSet = new Set(nearbyCandidates.entityIds);
-      const nearbyObjSet = new Set(nearbyCandidates.objectIds);
       if (checked("layer-dxf")) {
         for (const ent of layout.drawing_entities || []) {
           const isSel = isEntitySelected(ent.id);
           const isHover = hoverHit?.kind === "dxf" && hoverHit.id === ent.id;
-          const isNear = nearbyEntSet.has(ent.id);
-          const color = isSel ? "#fff066" : isNear ? "#3ecfcf" : isHover ? "#e8eef4" : "rgba(195,210,226,0.45)";
-          const width = isSel ? 2.6 : isNear ? 2.2 : isHover ? 1.8 : 1.0;
-          const dash = isNear && !isSel ? [4, 3] : null;
+          const color = isSel ? "#fff066" : isHover ? "#e8eef4" : "rgba(195,210,226,0.45)";
+          const width = isSel ? 2.6 : isHover ? 1.8 : 1.0;
           for (const st of ent.strokes || []) {
             if (st.length === 1) {
               const p = worldToScreen(st[0].x, st[0].y);
-              ctx.fillStyle = isSel ? "#fff066" : isNear ? "#3ecfcf" : "#78889b";
+              ctx.fillStyle = isSel ? "#fff066" : "#78889b";
               ctx.fillRect(p.x - (isSel ? 3 : 1), p.y - (isSel ? 3 : 1), isSel ? 6 : 2, isSel ? 6 : 2);
             } else {
-              strokePolyline(st, color, width, dash);
+              strokePolyline(st, color, width);
             }
           }
         }
@@ -659,13 +627,11 @@
       if (checked("layer-objects")) {
         for (const obj of allObjects(layout)) {
           const active = isSelected("object", obj.id) || (hoverHit?.kind === "object" && hoverHit.id === obj.id);
-          const isNear = nearbyObjSet.has(obj.id);
           const assigned = roomIdsOf(obj).length > 0;
-          const color = active ? "#ffffff" : isNear ? "#3ecfcf" : (assigned ? "#b388ff" : "#8d6bbf");
-          const width = active ? 2.8 : isNear ? 2.3 : 1.7;
-          const dash = isNear && !active ? [5, 3] : null;
+          const color = active ? "#ffffff" : (assigned ? "#b388ff" : "#8d6bbf");
+          const width = active ? 2.8 : 1.7;
           if (obj.strokes?.length) {
-            for (const st of obj.strokes) strokePolyline(st, color, width, dash);
+            for (const st of obj.strokes) strokePolyline(st, color, width);
           } else if (obj.center) {
             const p = worldToScreen(obj.center.x, obj.center.y);
             ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
@@ -903,8 +869,48 @@
         .catch((err) => setStatus(err.message, "err"));
     }
 
-    function boxIntersects(a, b) {
-      return a.min_x <= b.max_x && a.max_x >= b.min_x && a.min_y <= b.max_y && a.max_y >= b.min_y;
+    function pointInBox(x, y, box) {
+      return x >= box.min_x && x <= box.max_x && y >= box.min_y && y <= box.max_y;
+    }
+    function segIntersectsBox(a, b, box) {
+      if (pointInBox(a.x, a.y, box) || pointInBox(b.x, b.y, box)) return true;
+      // Liang-Barsky parametric segment-AABB clip
+      const dx = b.x - a.x, dy = b.y - a.y;
+      let t0 = 0, t1 = 1;
+      const checks = [
+        [-dx, a.x - box.min_x],
+        [dx, box.max_x - a.x],
+        [-dy, a.y - box.min_y],
+        [dy, box.max_y - a.y],
+      ];
+      for (const [p, q] of checks) {
+        if (Math.abs(p) < 1e-12) {
+          if (q < 0) return false;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return t0 <= t1;
+    }
+    function strokesIntersectBox(strokes, box) {
+      for (const st of strokes || []) {
+        if (!st || !st.length) continue;
+        if (st.length === 1) {
+          if (pointInBox(st[0].x, st[0].y, box)) return true;
+          continue;
+        }
+        for (let i = 0; i < st.length - 1; i++) {
+          if (segIntersectsBox(st[i], st[i + 1], box)) return true;
+        }
+      }
+      return false;
     }
     function applyBoxSelect(box, additive) {
       const nextObjs = additive ? selected.filter((s) => s.kind === "object").map((s) => s.id) : [];
@@ -912,8 +918,11 @@
       const objSet = new Set(nextObjs);
       const entSet = new Set(nextEnts);
       for (const o of allObjects(layout)) {
-        const ob = o.bbox || strokesBBox(o.strokes);
-        if (ob && boxIntersects(ob, box) && !objSet.has(o.id)) {
+        if (objSet.has(o.id)) continue;
+        const hit = o.strokes?.length
+          ? strokesIntersectBox(o.strokes, box)
+          : (o.center && pointInBox(o.center.x, o.center.y, box));
+        if (hit) {
           objSet.add(o.id);
           nextObjs.push(o.id);
         }
@@ -921,15 +930,15 @@
       for (const ent of layout.drawing_entities || []) {
         // Box-select skips already-claimed DXF strokes and graph walls by default.
         if (claimedEntityIds.has(ent.id) || wallEntityIds.has(ent.id)) continue;
-        const eb = strokesBBox(ent.strokes);
-        if (eb && boxIntersects(eb, box) && !entSet.has(ent.id)) {
+        if (entSet.has(ent.id)) continue;
+        if (strokesIntersectBox(ent.strokes, box)) {
           entSet.add(ent.id);
           nextEnts.push(ent.id);
         }
       }
       selected = nextObjs.map((id) => ({ kind: "object", id }));
       selectedEntities = nextEnts;
-      computeNearby(); renderSelected(); setButtons(); draw();
+      renderSelected(); setButtons(); draw();
     }
 
     canvas.addEventListener("pointerdown", (e) => {
@@ -1040,7 +1049,7 @@
             selected = [];
             selectedEntities = [];
           }
-          computeNearby(); renderSelected(); setButtons(); draw();
+          renderSelected(); setButtons(); draw();
         }
       }
     });
@@ -1093,7 +1102,7 @@
       draw();
     }, { passive: false });
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { pendingLine = null; tracePts = []; boxDrag = null; selectedEntities = []; computeNearby(); renderSelected(); setButtons(); draw(); }
+      if (e.key === "Escape") { pendingLine = null; tracePts = []; boxDrag = null; selectedEntities = []; renderSelected(); setButtons(); draw(); }
       if (e.key === "Enter" && tool === "trace_room") finishTraceRoom();
     });
 
@@ -1140,7 +1149,7 @@
         .then(() => {
           selected = [{ kind: "object", id: baseId }];
           selectedEntities = [];
-          computeNearby(); renderSelected(); setButtons(); draw();
+          renderSelected(); setButtons(); draw();
         })
         .catch((err) => setStatus(err.message, "err"));
     });
@@ -1149,21 +1158,7 @@
       postEvent("create_object", [], { drawing_entity_ids: selectedEntities })
         .then(() => {
           selectedEntities = [];
-          computeNearby(); renderSelected(); setButtons(); draw();
-        })
-        .catch((err) => setStatus(err.message, "err"));
-    });
-    document.getElementById("add-nearby").addEventListener("click", () => {
-      const oIds = selectedByKind("object");
-      if (!oIds.length) return;
-      const baseId = oIds[0];
-      postEvent("merge_objects", [...oIds, ...nearbyCandidates.objectIds], {
-        drawing_entity_ids: nearbyCandidates.entityIds,
-      })
-        .then(() => {
-          selected = [{ kind: "object", id: baseId }];
-          selectedEntities = [];
-          computeNearby(); renderSelected(); setButtons(); draw();
+          renderSelected(); setButtons(); draw();
         })
         .catch((err) => setStatus(err.message, "err"));
     });
