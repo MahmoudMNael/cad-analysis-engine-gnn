@@ -15,6 +15,12 @@ from packages.ingest.models import Primitive
 from packages.models_nn.common import EntityScore
 
 _BLOCK_CLUSTER_GAP_M = 0.20
+_LOOSE_CLUSTER_GAP_M = 0.08
+_NON_OBJECT_CLASSES = {
+    EntityClass.TEXT.value,
+    EntityClass.DIM.value,
+    EntityClass.HATCH.value,
+}
 
 
 @dataclass(frozen=True)
@@ -39,7 +45,8 @@ def assemble_objects(
     rooms: tuple[PhysicalRoom, ...],
     settings: Settings,
 ) -> tuple[tuple[PlacedObject, ...], tuple[PlacedObject, ...], tuple[PhysicalRoom, ...]]:
-    furniture: list[Primitive] = []
+    furniture_ids: set[str] = set()
+    furniture_insert_ids: set[str] = set()
     for prim in primitives:
         score = scores.get(prim.id)
         is_furniture = False
@@ -54,7 +61,21 @@ def assemble_objects(
         }):
             is_furniture = True
         if is_furniture:
+            furniture_ids.add(prim.id)
+            iid = prim.attributes.get("insert_id")
+            if iid:
+                furniture_insert_ids.add(str(iid))
+
+    furniture: list[Primitive] = []
+    for prim in primitives:
+        if prim.id in furniture_ids:
             furniture.append(prim)
+            continue
+        iid = prim.attributes.get("insert_id")
+        if iid and str(iid) in furniture_insert_ids:
+            score = scores.get(prim.id)
+            if score is None or score.predicted_class not in _NON_OBJECT_CLASSES:
+                furniture.append(prim)
 
     assigned: list[PlacedObject] = []
     unassigned: list[PlacedObject] = []
@@ -130,14 +151,22 @@ def _cluster_furniture(primitives: list[Primitive]) -> list[list[Primitive]]:
     if not primitives:
         return []
     groups: list[list[Primitive]] = []
+    by_insert: dict[str, list[Primitive]] = defaultdict(list)
     by_block: dict[str, list[Primitive]] = defaultdict(list)
+    loose: list[Primitive] = []
     for prim in primitives:
-        if prim.block_name:
+        iid = prim.attributes.get("insert_id")
+        if iid:
+            by_insert[str(iid)].append(prim)
+        elif prim.block_name:
             by_block[prim.block_name].append(prim)
         else:
-            groups.append([prim])
+            loose.append(prim)
+    groups.extend(by_insert.values())
     for members in by_block.values():
         groups.extend(_cluster_nearby(members, _BLOCK_CLUSTER_GAP_M))
+    if loose:
+        groups.extend(_cluster_nearby(loose, _LOOSE_CLUSTER_GAP_M))
     return groups
 
 
