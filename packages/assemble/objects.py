@@ -30,6 +30,7 @@ class PlacedObject:
     confidence: float
     strokes: tuple[tuple[tuple[float, float], ...], ...] = ()
     primitive_ids: tuple[str, ...] = ()
+    room_ids: tuple[str, ...] = ()
 
 
 def assemble_objects(
@@ -68,17 +69,18 @@ def assemble_objects(
             mid = stroke[len(stroke) // 2]
             probes.append(Point(mid[0], mid[1]))
             probes.append(Point(stroke[0][0], stroke[0][1]))
-        room_id = None
+        matched_ids: list[str] = []
+        seen_rooms: set[str] = set()
         for probe in probes:
             hits = set(room_index.query(expand_bounds(probe, tol)))
             for room in rooms:
-                if room.id not in hits:
+                if room.id not in hits or room.id in seen_rooms:
                     continue
                 if room.geometry.buffer(tol).contains(probe):
-                    room_id = room.id
-                    break
-            if room_id is not None:
-                break
+                    seen_rooms.add(room.id)
+                    matched_ids.append(room.id)
+        room_ids = tuple(matched_ids)
+        room_id = room_ids[0] if room_ids else None
         obj = PlacedObject(
             id=obj.id,
             kind=obj.kind,
@@ -91,16 +93,17 @@ def assemble_objects(
             confidence=obj.confidence,
             strokes=obj.strokes,
             primitive_ids=obj.primitive_ids,
+            room_ids=room_ids,
         )
-        if room_id:
+        if room_ids:
             assigned.append(obj)
         else:
             unassigned.append(obj)
     rooms_updated = []
     by_room: dict[str, list[str]] = {}
     for obj in assigned:
-        if obj.room_id:
-            by_room.setdefault(obj.room_id, []).append(obj.id)
+        for rid in obj.room_ids:
+            by_room.setdefault(rid, []).append(obj.id)
     for room in rooms:
         rooms_updated.append(
             PhysicalRoom(
