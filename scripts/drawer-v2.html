@@ -116,6 +116,7 @@
         <label><input id="layer-dxf" type="checkbox" checked />DXF Drawing</label>
         <div id="dxf-layer-children"></div>
         <label><input id="layer-rooms" type="checkbox" checked />Rooms</label>
+        <label><input id="layer-room-labels" type="checkbox" checked />Room labels</label>
         <label><input id="layer-objects" type="checkbox" checked />Objects</label>
         <label><input id="layer-fixtures" type="checkbox" checked />Fixtures</label>
         <label><input id="layer-walls" type="checkbox" />Graph walls</label>
@@ -630,7 +631,7 @@
             ? (active ? "rgba(232,180,80,0.36)" : "rgba(232,180,80,0.14)")
             : (active ? "rgba(108,182,255,0.36)" : "rgba(108,182,255,0.14)");
           fillPoly(room.boundary, fill, physicalOn ? "#e8b450" : "#6cb6ff", active ? 2 : 1);
-          if (room.center) {
+          if (room.center && checked("layer-room-labels")) {
             const c = worldToScreen(room.center.x, room.center.y);
             ctx.fillStyle = "#e8eef4"; ctx.font = "12px ui-sans-serif"; ctx.textAlign = "center";
             ctx.fillText(room.name || room.kind || room.id.slice(0, 8), c.x, c.y);
@@ -1148,7 +1149,7 @@
     document.querySelectorAll(".toolbar [data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => setTool(btn.dataset.tool));
     });
-    ["layer-dxf", "layer-rooms", "layer-objects", "layer-fixtures", "layer-walls", "layer-openings", "layer-texts"].forEach((id) => {
+    ["layer-dxf", "layer-rooms", "layer-room-labels", "layer-objects", "layer-fixtures", "layer-walls", "layer-openings", "layer-texts"].forEach((id) => {
       document.getElementById(id).addEventListener("change", () => {
         if (id === "layer-dxf") {
           const on = checked("layer-dxf");
