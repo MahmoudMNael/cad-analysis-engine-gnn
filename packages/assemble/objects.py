@@ -48,9 +48,14 @@ def assemble_objects(
     furniture_ids: set[str] = set()
     furniture_insert_ids: set[str] = set()
     for prim in primitives:
+        role = settings.layer_role(prim.layer)
+        if role == "fixture":
+            continue
         score = scores.get(prim.id)
         is_furniture = False
-        if score and score.predicted_class == EntityClass.FURNITURE.value:
+        if role == "object" and prim.kind.value != "text" and not prim.attributes.get("measurement"):
+            is_furniture = True
+        elif score and score.predicted_class == EntityClass.FURNITURE.value:
             is_furniture = True
         elif prim.block_name and (score is None or score.predicted_class not in {
             EntityClass.WALL.value,
@@ -145,6 +150,64 @@ def assemble_objects(
             )
         )
     return tuple(assigned), tuple(unassigned), tuple(rooms_updated)
+
+
+def assemble_fixtures(
+    primitives: tuple[Primitive, ...],
+    scores: dict[str, EntityScore],
+    rooms: tuple[PhysicalRoom, ...],
+    settings: Settings,
+) -> tuple[tuple[PlacedObject, ...], tuple[PlacedObject, ...]]:
+    members = [
+        prim
+        for prim in primitives
+        if settings.layer_role(prim.layer) == "fixture"
+        and prim.kind.value != "text"
+        and not prim.attributes.get("measurement")
+    ]
+    assigned: list[PlacedObject] = []
+    unassigned: list[PlacedObject] = []
+    room_index = SpatialIndex.build([(r.id, r.geometry) for r in rooms])
+    tol = settings.object_assignment_tolerance_m
+    for group in _cluster_furniture(members):
+        item = _placed_from_group(group, scores)
+        probes = [Point(item.center[0], item.center[1])]
+        for stroke in item.strokes:
+            if not stroke:
+                continue
+            mid = stroke[len(stroke) // 2]
+            probes.append(Point(mid[0], mid[1]))
+            probes.append(Point(stroke[0][0], stroke[0][1]))
+        matched_ids: list[str] = []
+        seen_rooms: set[str] = set()
+        for probe in probes:
+            hits = set(room_index.query(expand_bounds(probe, tol)))
+            for room in rooms:
+                if room.id not in hits or room.id in seen_rooms:
+                    continue
+                if room.geometry.buffer(tol).contains(probe):
+                    seen_rooms.add(room.id)
+                    matched_ids.append(room.id)
+        room_ids = tuple(matched_ids)
+        item = PlacedObject(
+            id=item.id,
+            kind=item.kind,
+            geometry=item.geometry,
+            center=item.center,
+            bbox=item.bbox,
+            layer=item.layer,
+            block_name=item.block_name,
+            room_id=room_ids[0] if room_ids else None,
+            confidence=item.confidence,
+            strokes=item.strokes,
+            primitive_ids=item.primitive_ids,
+            room_ids=room_ids,
+        )
+        if room_ids:
+            assigned.append(item)
+        else:
+            unassigned.append(item)
+    return tuple(assigned), tuple(unassigned)
 
 
 def _cluster_furniture(primitives: list[Primitive]) -> list[list[Primitive]]:

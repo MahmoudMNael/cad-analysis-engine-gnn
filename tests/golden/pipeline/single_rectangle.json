@@ -51,7 +51,7 @@
     "fixtures": [],
     "lights": [],
     "meta": {
-      "configuration_hash": "657b4f3c5e7156fed7c5d0ab191f92dd76275b07c94fd007a58219a827245d2e",
+      "configuration_hash": "384f390920218d2c0249112dcac7779e8691fd72ad7056728f87d82c853d0425",
       "feature_schema_versions": {
         "entity": "entity_features_v1",
         "face": "face_features_v1",

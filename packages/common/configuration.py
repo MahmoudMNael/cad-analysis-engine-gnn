@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     pipeline_version: str = "1.0.0"
     layout_schema: str = "layout.v1"
     allowed_source_url_hosts: str = ""
+    analysis_skip_layers: str = ""
+    analysis_fixture_layers: str = ""
+    analysis_object_layers: str = ""
     engine_sha_override: str = ""
     frontend_trainer_base_url: str = ""
     smtp_host: str = ""
@@ -81,10 +84,26 @@ class Settings(BaseSettings):
     face_promote_tolerance: float = 0.02
 
     def allowed_hosts(self) -> tuple[str, ...]:
-        raw = self.allowed_source_url_hosts.strip()
-        if not raw:
-            return ()
-        return tuple(part.strip() for part in raw.split(",") if part.strip())
+        return _csv_tokens(self.allowed_source_url_hosts)
+
+    def skip_layer_tokens(self) -> tuple[str, ...]:
+        return _csv_tokens(self.analysis_skip_layers)
+
+    def fixture_layer_tokens(self) -> tuple[str, ...]:
+        return _csv_tokens(self.analysis_fixture_layers)
+
+    def object_layer_tokens(self) -> tuple[str, ...]:
+        return _csv_tokens(self.analysis_object_layers)
+
+    def layer_role(self, layer: str | None) -> str:
+        name = (layer or "").lower()
+        if _layer_contains(name, self.skip_layer_tokens()):
+            return "skip"
+        if _layer_contains(name, self.fixture_layer_tokens()):
+            return "fixture"
+        if _layer_contains(name, self.object_layer_tokens()):
+            return "object"
+        return "normal"
 
     def job_config_dict(self) -> dict[str, float | int | str]:
         return {
@@ -113,7 +132,21 @@ class Settings(BaseSettings):
             "WINDOW_WIDTH_MAX_M": self.window_width_max_m,
             "PIPELINE_VERSION": self.pipeline_version,
             "LAYOUT_SCHEMA": self.layout_schema,
+            "ANALYSIS_SKIP_LAYERS": self.analysis_skip_layers,
+            "ANALYSIS_FIXTURE_LAYERS": self.analysis_fixture_layers,
+            "ANALYSIS_OBJECT_LAYERS": self.analysis_object_layers,
         }
+
+
+def _csv_tokens(raw: str) -> tuple[str, ...]:
+    text = raw.strip()
+    if not text:
+        return ()
+    return tuple(part.strip() for part in text.split(",") if part.strip())
+
+
+def _layer_contains(name: str, tokens: tuple[str, ...]) -> bool:
+    return any(token.lower() in name for token in tokens)
 
 
 @lru_cache(maxsize=1)

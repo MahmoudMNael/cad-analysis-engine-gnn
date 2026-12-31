@@ -15,7 +15,7 @@ from packages.assemble.face_features import (
 )
 from packages.assemble.layout import build_layout_dto
 from packages.assemble.measurements import collect_measurements
-from packages.assemble.objects import assemble_objects
+from packages.assemble.objects import assemble_fixtures, assemble_objects
 from packages.assemble.openings import attach_openings
 from packages.assemble.polygonize import polygonize_graph
 from packages.assemble.rooms import assemble_physical_rooms
@@ -37,8 +37,7 @@ from packages.models_nn.features.face import build_face_adjacency
 from packages.models_nn.features.gap import GAP_FEATURE_SCHEMA_VERSION
 from packages.models_nn.runtime import EntityRuntime, FaceRuntime, GapRuntime
 from packages.primitives.features import extract_entity_features
-from packages.primitives.models import primitive_set_from_document
-from packages.primitives.spatial_index import PrimitiveIndexes
+from packages.primitives.spatial_index import PrimitiveIndexes, build_primitive_indexes
 from packages.views.reducer import reduce_view
 from apps.worker.pipeline.context import PipelineContext
 
@@ -213,31 +212,36 @@ def run_pipeline(
         context.add_warnings(ingest_warnings)
         stage.count_out = len(document.primitives)
 
+    analysis_primitives = tuple(p for p in document.primitives if settings.layer_role(p.layer) != "skip")
+    graph_primitives = tuple(
+        p for p in analysis_primitives if settings.layer_role(p.layer) not in {"fixture", "object"}
+    )
+
     with context.track_stage(
         "primitive_indexing",
         model_ref="heuristic:index_v1",
-        count_in=len(document.primitives),
+        count_in=len(graph_primitives),
     ) as stage:
-        primitive_set = primitive_set_from_document(document)
-        by_id = primitive_set.by_id()
-        stage.count_out = len(document.primitives)
+        indexes = build_primitive_indexes(graph_primitives)
+        by_id = {p.id: p for p in graph_primitives}
+        stage.count_out = len(graph_primitives)
 
     with context.track_stage(
         "entity_classification",
         model_ref=entity_ref,
-        count_in=len(document.primitives),
+        count_in=len(graph_primitives),
     ) as stage:
         entity_scores = classify_entities(
-            document.primitives, by_id, primitive_set.indexes, entity_runtime, settings
+            graph_primitives, by_id, indexes, entity_runtime, settings
         )
         stage.count_out = len(entity_scores)
 
     with context.track_stage(
         "graph_construction",
         model_ref="heuristic:graph_v1",
-        count_in=len(document.primitives),
+        count_in=len(graph_primitives),
     ) as stage:
-        graph = build_plan_graph(document.primitives, entity_scores, settings)
+        graph = build_plan_graph(graph_primitives, entity_scores, settings)
         stage.count_out = len(graph.edges)
 
     with context.track_stage(
@@ -265,7 +269,7 @@ def run_pipeline(
 
     with context.track_stage("graph_closure", model_ref="heuristic:closure_v1", count_in=len(gap_scores)) as stage:
         gap_geoms = {c.pair_id: c.geometry for c in candidates}
-        portals = detect_portals(graph, document.primitives, entity_scores, gap_scores, gap_geoms, settings)
+        portals = detect_portals(graph, graph_primitives, entity_scores, gap_scores, gap_geoms, settings)
         graph = close_graph(graph, gap_scores, cand_by_id, settings, extra_portals=portals)
         stage.count_out = len(graph.edges)
 
@@ -285,10 +289,10 @@ def run_pipeline(
             )
         stage.count_out = len(faces.faces)
 
-    texts_prims = tuple(p for p in document.primitives if p.kind.value == "text")
+    texts_prims = tuple(p for p in analysis_primitives if p.kind.value == "text")
     wall_prims = tuple(
         p
-        for p in document.primitives
+        for p in graph_primitives
         if entity_scores.get(p.id) and entity_scores[p.id].predicted_class == EntityClass.WALL.value
     )
 
@@ -328,20 +332,24 @@ def run_pipeline(
         rooms, doors, windows = attach_openings(rooms, graph.portals)
         stage.count_out = len(doors) + len(windows)
 
-    with context.track_stage("objects", model_ref="heuristic:objects_v1", count_in=len(document.primitives)) as stage:
-        objects, unassigned, rooms = assemble_objects(document.primitives, entity_scores, rooms, settings)
+    with context.track_stage("objects", model_ref="heuristic:objects_v1", count_in=len(analysis_primitives)) as stage:
+        objects, unassigned, rooms = assemble_objects(analysis_primitives, entity_scores, rooms, settings)
         stage.count_out = len(objects) + len(unassigned)
 
+    with context.track_stage("fixtures", model_ref="heuristic:fixtures_v1", count_in=len(analysis_primitives)) as stage:
+        fixtures, unassigned_fixtures = assemble_fixtures(analysis_primitives, entity_scores, rooms, settings)
+        stage.count_out = len(fixtures) + len(unassigned_fixtures)
+
     with context.track_stage("texts", model_ref="heuristic:texts_v1", count_in=len(texts_prims)) as stage:
-        texts, rooms = assemble_texts(document.primitives, entity_scores, rooms)
+        texts, rooms = assemble_texts(analysis_primitives, entity_scores, rooms)
         stage.count_out = len(texts)
 
     with context.track_stage(
         "measurements",
         model_ref="heuristic:measurements_v1",
-        count_in=len(document.primitives),
+        count_in=len(analysis_primitives),
     ) as stage:
-        measurements = collect_measurements(document.primitives, entity_scores)
+        measurements = collect_measurements(analysis_primitives, entity_scores)
         stage.count_out = len(measurements)
 
     with context.track_stage("warnings", model_ref="heuristic:warnings_v1", count_in=0) as stage:
@@ -383,6 +391,8 @@ def run_pipeline(
             objects=objects,
             unassigned=unassigned,
             texts=texts,
+            fixtures=fixtures,
+            unassigned_fixtures=unassigned_fixtures,
             warnings=warnings,
             engine_sha=context.engine_sha,
             pipeline_version=settings.pipeline_version,

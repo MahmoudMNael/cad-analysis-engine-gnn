@@ -11,6 +11,7 @@ from packages.contracts.dto.common import BBoxDto, PointDto, WarningDto
 from packages.contracts.dto.layout import (
     DimensionsDto,
     DrawingEntityDto,
+    FixtureDto,
     LayoutDto,
     LayoutMetaDto,
     LightDto,
@@ -84,6 +85,22 @@ def _opening_dto(portal: Portal) -> OpeningDto:
     )
 
 
+def _fixture_dto(item: PlacedObject) -> FixtureDto:
+    strokes = item.strokes if item.strokes else strokes_from_geometry(item.geometry)
+    room_ids = list(item.room_ids) if item.room_ids else ([item.room_id] if item.room_id else [])
+    return FixtureDto(
+        id=item.id,
+        midpoint=PointDto(x=item.center[0], y=item.center[1]),
+        bbox=_bbox(item.bbox),
+        strokes=_strokes_dto(strokes),
+        layer=item.layer,
+        block_name=item.block_name,
+        room_id=item.room_id,
+        room_ids=room_ids,
+        confidence=item.confidence,
+    )
+
+
 def _object_dto(obj: PlacedObject) -> ObjectDto:
     strokes = obj.strokes if obj.strokes else strokes_from_geometry(obj.geometry)
     room_ids = list(obj.room_ids) if obj.room_ids else ([obj.room_id] if obj.room_id else [])
@@ -137,6 +154,8 @@ def build_layout_dto(
     objects: tuple[PlacedObject, ...],
     unassigned: tuple[PlacedObject, ...],
     texts: tuple[LayoutText, ...],
+    fixtures: tuple[PlacedObject, ...] = (),
+    unassigned_fixtures: tuple[PlacedObject, ...] = (),
     warnings: list[WarningDto],
     engine_sha: str,
     pipeline_version: str,
@@ -189,6 +208,8 @@ def build_layout_dto(
         windows=[_opening_dto(p) for p in windows],
         objects=[_object_dto(o) for o in objects],
         unassigned_objects=[_object_dto(o) for o in unassigned],
+        fixtures=[_fixture_dto(f) for f in fixtures],
+        unassigned_fixtures=[_fixture_dto(f) for f in unassigned_fixtures],
         texts=[
             TextDto(
                 id=t.id,
