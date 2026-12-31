@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
-from shapely.geometry import Point, box as shapely_box
+from shapely.geometry import Point, Polygon, box as shapely_box
 from shapely.geometry.base import BaseGeometry
+from shapely.ops import polygonize, unary_union
 
 from packages.assemble.rooms import PhysicalRoom
 from packages.common.configuration import Settings
@@ -48,9 +49,14 @@ def assemble_objects(
     furniture_ids: set[str] = set()
     furniture_insert_ids: set[str] = set()
     for prim in primitives:
+        role = settings.layer_role(prim.layer)
+        if role == "fixture":
+            continue
         score = scores.get(prim.id)
         is_furniture = False
-        if score and score.predicted_class == EntityClass.FURNITURE.value:
+        if role == "object" and prim.kind.value != "text" and not prim.attributes.get("measurement"):
+            is_furniture = True
+        elif score and score.predicted_class == EntityClass.FURNITURE.value:
             is_furniture = True
         elif prim.block_name and (score is None or score.predicted_class not in {
             EntityClass.WALL.value,
@@ -147,6 +153,64 @@ def assemble_objects(
     return tuple(assigned), tuple(unassigned), tuple(rooms_updated)
 
 
+def assemble_fixtures(
+    primitives: tuple[Primitive, ...],
+    scores: dict[str, EntityScore],
+    rooms: tuple[PhysicalRoom, ...],
+    settings: Settings,
+) -> tuple[tuple[PlacedObject, ...], tuple[PlacedObject, ...]]:
+    members = [
+        prim
+        for prim in primitives
+        if settings.layer_role(prim.layer) == "fixture"
+        and prim.kind.value != "text"
+        and not prim.attributes.get("measurement")
+    ]
+    assigned: list[PlacedObject] = []
+    unassigned: list[PlacedObject] = []
+    room_index = SpatialIndex.build([(r.id, r.geometry) for r in rooms])
+    tol = settings.object_assignment_tolerance_m
+    for group in _cluster_fixtures(members):
+        item = _placed_from_group(group, scores)
+        probes = [Point(item.center[0], item.center[1])]
+        for stroke in item.strokes:
+            if not stroke:
+                continue
+            mid = stroke[len(stroke) // 2]
+            probes.append(Point(mid[0], mid[1]))
+            probes.append(Point(stroke[0][0], stroke[0][1]))
+        matched_ids: list[str] = []
+        seen_rooms: set[str] = set()
+        for probe in probes:
+            hits = set(room_index.query(expand_bounds(probe, tol)))
+            for room in rooms:
+                if room.id not in hits or room.id in seen_rooms:
+                    continue
+                if room.geometry.buffer(tol).contains(probe):
+                    seen_rooms.add(room.id)
+                    matched_ids.append(room.id)
+        room_ids = tuple(matched_ids)
+        item = PlacedObject(
+            id=item.id,
+            kind=item.kind,
+            geometry=item.geometry,
+            center=item.center,
+            bbox=item.bbox,
+            layer=item.layer,
+            block_name=item.block_name,
+            room_id=room_ids[0] if room_ids else None,
+            confidence=item.confidence,
+            strokes=item.strokes,
+            primitive_ids=item.primitive_ids,
+            room_ids=room_ids,
+        )
+        if room_ids:
+            assigned.append(item)
+        else:
+            unassigned.append(item)
+    return tuple(assigned), tuple(unassigned)
+
+
 def _cluster_furniture(primitives: list[Primitive]) -> list[list[Primitive]]:
     if not primitives:
         return []
@@ -170,6 +234,141 @@ def _cluster_furniture(primitives: list[Primitive]) -> list[list[Primitive]]:
     return groups
 
 
+def _cluster_fixtures(primitives: list[Primitive]) -> list[list[Primitive]]:
+    if not primitives:
+        return []
+    by_insert: dict[str, list[Primitive]] = defaultdict(list)
+    rest: list[Primitive] = []
+    for prim in primitives:
+        iid = prim.attributes.get("insert_id")
+        if iid:
+            by_insert[str(iid)].append(prim)
+        else:
+            rest.append(prim)
+    groups = list(by_insert.values())
+    if rest:
+        groups.extend(_group_fixture_loops(rest))
+    return groups
+
+
+def _group_fixture_loops(primitives: list[Primitive]) -> list[list[Primitive]]:
+    lines = [prim.geometry for prim in primitives if prim.geometry is not None and not prim.geometry.is_empty]
+    if not lines:
+        return []
+    polys = [poly for poly in polygonize(unary_union(lines)) if not poly.is_empty]
+    if not polys:
+        return _cluster_nearby(primitives, _LOOSE_CLUSTER_GAP_M)
+
+    shells = [Polygon(poly.exterior) for poly in polys]
+    parent = list(range(len(polys)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    areas = [shell.area for shell in shells]
+    for i, poly in enumerate(polys):
+        point = poly.representative_point()
+        best = None
+        for j, shell in enumerate(shells):
+            if i == j or areas[j] <= areas[i] * 1.01:
+                continue
+            if shell.buffer(0.002).contains(point) and (best is None or areas[j] < areas[best]):
+                best = j
+        if best is not None:
+            union(i, best)
+
+    nested: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(polys)):
+        nested[find(i)].append(i)
+
+    shells_kept: list[BaseGeometry] = []
+    for members in nested.values():
+        minx = min(shells[i].bounds[0] for i in members)
+        miny = min(shells[i].bounds[1] for i in members)
+        maxx = max(shells[i].bounds[2] for i in members)
+        maxy = max(shells[i].bounds[3] for i in members)
+        if min(maxx - minx, maxy - miny) < 0.02:
+            continue
+        shells_kept.append(unary_union([shells[i] for i in members]))
+
+    if not shells_kept:
+        return _cluster_nearby(primitives, _LOOSE_CLUSTER_GAP_M)
+
+    index = SpatialIndex.build([(str(i), shell) for i, shell in enumerate(shells_kept)])
+    grouped: dict[int, list[Primitive]] = defaultdict(list)
+    leftover: list[Primitive] = []
+    for prim in primitives:
+        mid = prim.geometry.interpolate(0.5, normalized=True) if prim.geometry.geom_type != "Point" else prim.geometry
+        hits = [
+            int(idx)
+            for idx in index.query_indexes(mid.buffer(0.003))
+            if shells_kept[int(idx)].buffer(0.003).contains(mid)
+        ]
+        if not hits:
+            leftover.append(prim)
+            continue
+        grouped[min(hits, key=lambda idx: shells_kept[idx].area)].append(prim)
+
+    unmatched: list[Primitive] = []
+    for prim in leftover:
+        nearest = min(range(len(shells_kept)), key=lambda idx: prim.geometry.distance(shells_kept[idx]))
+        if prim.geometry.distance(shells_kept[nearest]) <= 0.02:
+            grouped[nearest].append(prim)
+        else:
+            unmatched.append(prim)
+
+    groups = [members for members in grouped.values() if members]
+    if unmatched:
+        groups.extend(_cluster_nearby(unmatched, _LOOSE_CLUSTER_GAP_M))
+    return _merge_contained_fixture_groups(groups)
+
+
+def _merge_contained_fixture_groups(groups: list[list[Primitive]]) -> list[list[Primitive]]:
+    if len(groups) <= 1:
+        return groups
+    boxes = []
+    for group in groups:
+        boxes.append((
+            min(p.bbox.minx for p in group),
+            min(p.bbox.miny for p in group),
+            max(p.bbox.maxx for p in group),
+            max(p.bbox.maxy for p in group),
+        ))
+    parent = list(range(len(groups)))
+
+    for i, a in enumerate(boxes):
+        area_a = max(a[2] - a[0], 0.0) * max(a[3] - a[1], 0.0)
+        best = None
+        best_area = None
+        for j, b in enumerate(boxes):
+            if i == j:
+                continue
+            area_b = max(b[2] - b[0], 0.0) * max(b[3] - b[1], 0.0)
+            if area_a >= area_b * 0.25:
+                continue
+            if a[0] >= b[0] - 0.02 and a[1] >= b[1] - 0.02 and a[2] <= b[2] + 0.02 and a[3] <= b[3] + 0.02:
+                if best is None or area_b < best_area:
+                    best = j
+                    best_area = area_b
+        if best is not None:
+            parent[i] = best
+    merged: dict[int, list[Primitive]] = defaultdict(list)
+    for i, group in enumerate(groups):
+        root = i
+        while parent[root] != root:
+            root = parent[root]
+        merged[root].extend(group)
+    return list(merged.values())
+
+
 def _cluster_nearby(members: list[Primitive], gap_m: float) -> list[list[Primitive]]:
     n = len(members)
     if n <= 1:
@@ -187,21 +386,15 @@ def _cluster_nearby(members: list[Primitive], gap_m: float) -> list[list[Primiti
         if ra != rb:
             parent[rb] = ra
 
-    cell = max(gap_m, 1e-6)
-    buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
     boxes = [p.bbox.as_tuple() for p in members]
-    centers = [((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5) for b in boxes]
-    for i, (x, y) in enumerate(centers):
-        buckets[(int(x // cell), int(y // cell))].append(i)
-    for i, (x, y) in enumerate(centers):
-        cx, cy = int(x // cell), int(y // cell)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for j in buckets.get((cx + dx, cy + dy), ()):
-                    if j <= i:
-                        continue
-                    if _boxes_close(boxes[i], boxes[j], gap_m):
-                        union(i, j)
+    geoms = [shapely_box(*box) for box in boxes]
+    index = SpatialIndex.build([(str(i), geom) for i, geom in enumerate(geoms)])
+    for i, geom in enumerate(geoms):
+        for j in index.query_indexes(expand_bounds(geom, gap_m)):
+            if j <= i:
+                continue
+            if _boxes_close(boxes[i], boxes[j], gap_m):
+                union(i, j)
     clustered: dict[int, list[Primitive]] = defaultdict(list)
     for i, prim in enumerate(members):
         clustered[find(i)].append(prim)
