@@ -48,6 +48,8 @@
     aside h2 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     aside h2:first-child { margin-top: 0; }
     .layers { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; }
+    #dxf-layer-children { grid-column: 1 / -1; margin: 0 0 4px 16px; display: flex; flex-direction: column; gap: 2px; }
+    #dxf-layer-children label { color: var(--muted); font-size: 11px; }
     .layers label { display: flex; align-items: center; gap: 5px; color: var(--text); cursor: pointer; }
     .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
     .row { display: flex; justify-content: space-between; gap: 8px; margin: 3px 0; color: var(--muted); font-size: 12px; }
@@ -112,6 +114,7 @@
       <h2>Layers</h2>
       <div class="layers">
         <label><input id="layer-dxf" type="checkbox" checked />DXF Drawing</label>
+        <div id="dxf-layer-children"></div>
         <label><input id="layer-rooms" type="checkbox" checked />Rooms</label>
         <label><input id="layer-objects" type="checkbox" checked />Objects</label>
         <label><input id="layer-fixtures" type="checkbox" checked />Fixtures</label>
@@ -168,6 +171,38 @@
     let snapPoint = null;
     let snapVertices = [];
     let snapSegments = [];
+    let dxfLayerOn = {};
+    function dxfLayerName(ent) { return (ent && ent.layer) || "0"; }
+    function dxfEntityVisible(ent) {
+      return checked("layer-dxf") && dxfLayerOn[dxfLayerName(ent)] !== false;
+    }
+    function syncDxfParent() {
+      const boxes = [...document.querySelectorAll("#dxf-layer-children input")];
+      const parent = document.getElementById("layer-dxf");
+      if (!boxes.length) { parent.indeterminate = false; return; }
+      const on = boxes.filter((el) => el.checked).length;
+      parent.checked = on > 0;
+      parent.indeterminate = on > 0 && on < boxes.length;
+    }
+    function renderDxfLayerChildren() {
+      const host = document.getElementById("dxf-layer-children");
+      const names = [...new Set((layout?.drawing_entities || []).map(dxfLayerName))].sort();
+      const next = {};
+      for (const name of names) next[name] = dxfLayerOn[name] !== false;
+      dxfLayerOn = next;
+      host.innerHTML = names.map((name) =>
+        `<label><input type="checkbox" data-dxf-layer="${name.replace(/"/g, "&quot;")}" ${dxfLayerOn[name] ? "checked" : ""} />${name}</label>`
+      ).join("");
+      host.querySelectorAll("input").forEach((el) => {
+        el.addEventListener("change", () => {
+          dxfLayerOn[el.dataset.dxfLayer] = el.checked;
+          syncDxfParent();
+          rebuildSnapVertices(layout);
+          draw();
+        });
+      });
+      syncDxfParent();
+    }
     let pollTimer = null;
 
     function apiBase() { return document.getElementById("api").value.replace(/\/$/, ""); }
@@ -276,6 +311,7 @@
         segs.push({ a, b });
       };
       for (const ent of data?.drawing_entities || []) {
+        if (!dxfEntityVisible(ent)) continue;
         for (const stroke of ent.strokes || []) {
           if (!stroke.length) continue;
           add(stroke[0].x, stroke[0].y);
@@ -353,6 +389,7 @@
     }
     function applyLayout(next, keepView = false) {
       layout = next;
+      renderDxfLayerChildren();
       rebuildSnapVertices(layout);
       selected = selected.filter((s) => {
         if (s.kind === "room") return roomsOf(layout).some((r) => r.id === s.id);
@@ -490,6 +527,7 @@
     }
     function hitTestEntity(w, tolW) {
       for (const ent of layout?.drawing_entities || []) {
+        if (!dxfEntityVisible(ent)) continue;
         for (const st of ent.strokes || []) {
           if (st.length === 1) {
             if (Math.hypot(w.x - st[0].x, w.y - st[0].y) <= tolW) {
@@ -553,8 +591,8 @@
     }
     function drawFixturePin(f, active) {
       const p = worldToScreen(f.midpoint.x, f.midpoint.y);
-      if (active && f.strokes?.length) {
-        for (const st of f.strokes) strokePolyline(st, "rgba(255,179,71,0.55)", 1.3, [4, 3]);
+      if (f.strokes?.length) {
+        for (const st of f.strokes) strokePolyline(st, active ? "rgba(255,179,71,0.85)" : "rgba(255,179,71,0.7)", active ? 1.8 : 1.3);
       }
       const r = active ? 8 : 6;
       ctx.beginPath();
@@ -601,6 +639,7 @@
       }
       if (checked("layer-dxf")) {
         for (const ent of layout.drawing_entities || []) {
+          if (!dxfEntityVisible(ent)) continue;
           const isSel = isEntitySelected(ent.id);
           const isHover = hoverHit?.kind === "dxf" && hoverHit.id === ent.id;
           const color = isSel ? "#fff066" : isHover ? "#e8eef4" : "rgba(195,210,226,0.45)";
@@ -929,7 +968,7 @@
       }
       for (const ent of layout.drawing_entities || []) {
         // Box-select skips already-claimed DXF strokes and graph walls by default.
-        if (claimedEntityIds.has(ent.id) || wallEntityIds.has(ent.id)) continue;
+        if (claimedEntityIds.has(ent.id) || wallEntityIds.has(ent.id) || !dxfEntityVisible(ent)) continue;
         if (entSet.has(ent.id)) continue;
         if (strokesIntersectBox(ent.strokes, box)) {
           entSet.add(ent.id);
@@ -1110,7 +1149,18 @@
       btn.addEventListener("click", () => setTool(btn.dataset.tool));
     });
     ["layer-dxf", "layer-rooms", "layer-objects", "layer-fixtures", "layer-walls", "layer-openings", "layer-texts"].forEach((id) => {
-      document.getElementById(id).addEventListener("change", draw);
+      document.getElementById(id).addEventListener("change", () => {
+        if (id === "layer-dxf") {
+          const on = checked("layer-dxf");
+          document.querySelectorAll("#dxf-layer-children input").forEach((el) => {
+            el.checked = on;
+            dxfLayerOn[el.dataset.dxfLayer] = on;
+          });
+          document.getElementById("layer-dxf").indeterminate = false;
+          if (layout) rebuildSnapVertices(layout);
+        }
+        draw();
+      });
     });
     document.getElementById("physical").addEventListener("change", () => { if (layout) { draw(); renderSelected(); setButtons(); } });
     document.getElementById("showfaces").addEventListener("change", () => {
