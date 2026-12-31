@@ -51,3 +51,43 @@ def test_skip_force_object_and_fixture_layers(tmp_path):
     assert fixtures[0].layer == "A-LUM-01"
     assert fixtures[0].strokes
     assert not any(obj.layer == "A-LUM-01" for obj in objects)
+
+
+def test_touching_fixture_sides_cluster_to_one_symbol(tmp_path):
+    def builder(msp):
+        add_rect(msp, (0, 0), 8000, 4000, layer="WALL")
+        # 600 mm square as four touching sides, like exploded DLX_LUM.
+        msp.add_line((1000, 1000), (1600, 1000), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((1600, 1000), (1600, 1600), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((1600, 1600), (1000, 1600), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((1000, 1600), (1000, 1000), dxfattribs={"layer": "DLX_LUM"})
+        # Second square far enough to stay a separate fixture.
+        msp.add_line((4000, 1000), (4600, 1000), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((4600, 1000), (4600, 1600), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((4600, 1600), (4000, 1600), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((4000, 1600), (4000, 1000), dxfattribs={"layer": "DLX_LUM"})
+        # Thin rectangle with end caps that touch the body.
+        msp.add_line((2000, 2500), (2050, 2500), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2050, 2500), (2050, 3700), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2050, 3700), (2000, 3700), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2000, 3700), (2000, 2500), dxfattribs={"layer": "DLX_LUM"})
+        # Second rectangle stacked on the first, touching at the shared end.
+        msp.add_line((2000, 2500), (2050, 2500), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2050, 2500), (2050, 1300), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2050, 1300), (2000, 1300), dxfattribs={"layer": "DLX_LUM"})
+        msp.add_line((2000, 1300), (2000, 2500), dxfattribs={"layer": "DLX_LUM"})
+
+    dxf_path = write_simple_dxf(Path(tmp_path) / "touching-fixtures.dxf", builder)
+    settings = Settings(analysis_fixture_layers="DLX_LUM")
+    layout = run_dxf(dxf_path, settings=settings, job_id="test-touching-fixtures").layout
+    fixtures = (*layout.fixtures, *layout.unassigned_fixtures)
+    assert len(fixtures) == 4
+    assert all(fix.layer == "DLX_LUM" for fix in fixtures)
+    spans = sorted(
+        (
+            round(fix.bbox.max_x - fix.bbox.min_x, 3),
+            round(fix.bbox.max_y - fix.bbox.min_y, 3),
+        )
+        for fix in fixtures
+    )
+    assert spans == [(0.05, 1.2), (0.05, 1.2), (0.6, 0.6), (0.6, 0.6)]
